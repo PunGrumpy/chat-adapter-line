@@ -254,7 +254,7 @@ The Chat SDK's `emoji` helper (`emoji.thumbs_up`) is a different, Unicode-based 
 
 ### Flex Messages
 
-A Chat SDK `card` element renders as a single bubble, with every card element in it, from fields and tables to charts and link buttons. A `flex` postable covers the rest of the Flex schema, including carousels, URI and datetime-picker actions, colors, and custom layout. The adapter sends `contents` to LINE untouched:
+A Chat SDK `card` element renders as a single bubble, with every card element in it, from fields and tables to charts and link buttons. Post `{ card, fallbackText }` to choose the text LINE shows in the notification and the chat list. Without it, the adapter builds that text from the card's title and content. A `flex` postable covers the rest of the Flex schema, including carousels, URI and datetime-picker actions, colors, and custom layout. The adapter sends `contents` to LINE untouched:
 
 ```typescript
 await thread.post(

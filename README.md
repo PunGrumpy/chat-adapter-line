@@ -196,7 +196,19 @@ LINE displays no Markdown, so the adapter renders Markdown and AST postables as 
 
 ### Quoted replies
 
-Every inbound text, image, video, and sticker message carries a `quoteToken`. Pass it back on a text postable to quote that message natively:
+With `chat` 4.38.0 or later, `thread.reply(message, content)` quotes `message` natively:
+
+```typescript
+bot.onNewMention(async (thread, message) => {
+  await thread.reply(message, "Got it");
+});
+```
+
+LINE issues a quote token for inbound text, image, video, and sticker messages, and accepts one on text and sticker replies. A reply that renders to text or a sticker quotes its target. A card, Flex Message, image, video, audio, or location reply is sent unquoted, because LINE cannot quote from those. A reply to a message the adapter has no token for, such as the bot's own message, is sent unquoted too. None of these throw.
+
+The adapter keeps each inbound quote token in your state adapter for seven days, keyed by thread and message, so any instance of your bot can quote it. That is one extra state write per quotable inbound message.
+
+Every inbound text, image, video, and sticker message also carries its `quoteToken` itself. Passing it on a text postable is the explicit form, and an explicit `quoteToken` wins over the one `thread.reply()` looks up:
 
 ```typescript
 import { LineMessage, linePostable } from "chat-adapter-line";

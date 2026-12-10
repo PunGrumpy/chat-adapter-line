@@ -1,3 +1,4 @@
+import { ValidationError } from "@chat-adapter/shared";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -99,6 +100,30 @@ describe("decodeThreadId", () => {
   it("throws on empty string", () => {
     expect(() => decodeThreadId("")).toThrow("Invalid LINE thread ID: ");
   });
+
+  it.each(["line:ch-123:user:", "line:ch-123:group:", "line::user:"])(
+    "throws a ValidationError for %s, which has an empty source ID",
+    (threadId) => {
+      expect(() => decodeThreadId(threadId)).toThrow(ValidationError);
+      expect(() => decodeThreadId(threadId)).toThrow(
+        /Invalid LINE thread ID format/
+      );
+    }
+  );
+
+  it.each([
+    "ch-123:user:u-abc",
+    "line:",
+    "line:ch-123",
+    "line:ch-123:user",
+    "line:ch-123:unknown:u-abc",
+    "",
+  ])("throws a ValidationError from the line adapter for %j", (threadId) => {
+    expect(() => decodeThreadId(threadId)).toThrow(
+      expect.objectContaining({ adapter: "line" })
+    );
+    expect(() => decodeThreadId(threadId)).toThrow(ValidationError);
+  });
 });
 
 describe("isDM", () => {
@@ -120,6 +145,10 @@ describe("isDM", () => {
 
   it("returns false for empty string", () => {
     expect(isDM("")).toBe(false);
+  });
+
+  it("returns false for a user thread ID with an empty source ID", () => {
+    expect(isDM("line:ch-123:user:")).toBe(false);
   });
 });
 

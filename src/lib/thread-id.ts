@@ -1,3 +1,5 @@
+import { ValidationError } from "@chat-adapter/shared";
+
 import type { LineEventSource, LineThreadId } from "../types.js";
 
 const LINE_THREAD_ID_PREFIX = "line:" as const;
@@ -26,22 +28,26 @@ export const encodeThreadId = (
   sourceId: string
 ): string => `${LINE_THREAD_ID_PREFIX}${channelId}:${sourceType}:${sourceId}`;
 
+const malformedThreadId = (threadId: string): ValidationError =>
+  new ValidationError(
+    "line",
+    `Invalid LINE thread ID format: ${threadId}. Expected "line:<channelId>:<sourceType>:<sourceId>"`
+  );
+
 /**
  * Decode a LINE thread ID into its components.
- * @throws Error if the thread ID format is invalid
+ * @throws ValidationError if the thread ID format is invalid or the source ID is empty
  */
 export const decodeThreadId = (threadId: string): LineThreadId => {
   if (!threadId.startsWith(LINE_THREAD_ID_PREFIX)) {
-    throw new Error(`Invalid LINE thread ID: ${threadId}`);
+    throw new ValidationError("line", `Invalid LINE thread ID: ${threadId}`);
   }
 
   const rest = threadId.slice(LINE_THREAD_ID_PREFIX.length);
   const firstColon = rest.indexOf(":");
 
   if (firstColon === -1) {
-    throw new Error(
-      `Invalid LINE thread ID format: ${threadId}. Expected "line:<channelId>:<sourceType>:<sourceId>"`
-    );
+    throw malformedThreadId(threadId);
   }
 
   const channelId = rest.slice(0, firstColon);
@@ -49,7 +55,8 @@ export const decodeThreadId = (threadId: string): LineThreadId => {
   const parts = remainder.split(":");
 
   if (parts.length < 2) {
-    throw new Error(
+    throw new ValidationError(
+      "line",
       `Invalid LINE thread ID format: ${threadId}. Missing sourceType and sourceId.`
     );
   }
@@ -60,12 +67,17 @@ export const decodeThreadId = (threadId: string): LineThreadId => {
     sourceType !== "group" &&
     sourceType !== "room"
   ) {
-    throw new Error(
+    throw new ValidationError(
+      "line",
       `Invalid source type in thread ID: ${sourceType}. Must be "user", "group", or "room"`
     );
   }
 
   const sourceId = parts.slice(1).join(":");
+
+  if (!sourceId) {
+    throw malformedThreadId(threadId);
+  }
 
   return { channelId, sourceId, sourceType };
 };

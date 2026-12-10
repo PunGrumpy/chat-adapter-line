@@ -240,6 +240,14 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     expect(result.id).toBe("pushed-2");
   });
 
+  it("rejects a thread ID with no source ID before any request goes out", async () => {
+    await expect(
+      adapter.postMessage(`line:${BOT_USER_ID}:user:`, "Hello")
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    expect(await sendRequests()).toHaveLength(0);
+  });
+
   it("keeps LINE's reason when a push hits the monthly limit", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ message: "You have reached your monthly limit." }, 429)

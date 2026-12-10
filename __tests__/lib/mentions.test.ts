@@ -14,7 +14,7 @@ const textMessage = (
 
 describe(parseInboundMentions, () => {
   it("returns an empty array when there is no mention block", () => {
-    expect(parseInboundMentions(textMessage())).toEqual([]);
+    expect(parseInboundMentions(textMessage())).toStrictEqual([]);
   });
 
   it("returns an empty array when mentionees is not an array", () => {
@@ -22,7 +22,7 @@ describe(parseInboundMentions, () => {
       parseInboundMentions(
         textMessage({ mention: { mentionees: "nope" as never } })
       )
-    ).toEqual([]);
+    ).toStrictEqual([]);
   });
 
   it("keeps user and all mentionees with their offsets", () => {
@@ -39,7 +39,7 @@ describe(parseInboundMentions, () => {
       })
     );
 
-    expect(mentions).toEqual([
+    expect(mentions).toStrictEqual([
       { index: 0, isSelf: true, length: 4, type: "user", userId: "U1" },
       { index: 5, length: 4, type: "all" },
       { index: 10, length: 3, type: "user" },
@@ -60,6 +60,6 @@ describe(parseInboundMentions, () => {
       })
     );
 
-    expect(mentions).toEqual([{ index: 0, length: 4, type: "user" }]);
+    expect(mentions).toStrictEqual([{ index: 0, length: 4, type: "user" }]);
   });
 });

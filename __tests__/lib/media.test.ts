@@ -21,7 +21,7 @@ describe(buildAudioMessage, () => {
   it("builds a native audio message", () => {
     expect(
       buildAudioMessage({ duration: 12_000, originalContentUrl: ORIGINAL })
-    ).toEqual({
+    ).toStrictEqual({
       duration: 12_000,
       originalContentUrl: ORIGINAL,
       type: "audio",
@@ -67,7 +67,7 @@ describe(buildMediaMessage, () => {
         { originalContentUrl: ORIGINAL, previewImageUrl: PREVIEW },
         type
       )
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: ORIGINAL,
       previewImageUrl: PREVIEW,
       type,
@@ -133,7 +133,7 @@ describe(buildMediaMessage, () => {
         { originalContentUrl: THAI_URL, previewImageUrl: THAI_URL },
         "image"
       )
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: ENCODED_THAI_URL,
       previewImageUrl: ENCODED_THAI_URL,
       type: "image",
@@ -146,7 +146,7 @@ describe(buildMediaMessage, () => {
         { originalContentUrl: ENCODED_URL, previewImageUrl: ENCODED_URL },
         "video"
       )
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: ENCODED_URL,
       previewImageUrl: ENCODED_URL,
       type: "video",
@@ -180,7 +180,7 @@ describe(parseInboundMedia, () => {
     (kind) => {
       expect(
         parseInboundMedia(mediaMessage({ id: "m-1", type: kind }))
-      ).toEqual({ kind, providerMessageId: "m-1" });
+      ).toStrictEqual({ kind, providerMessageId: "m-1" });
     }
   );
 
@@ -206,7 +206,7 @@ describe(parseInboundMedia, () => {
           type: "file",
         })
       )
-    ).toEqual({
+    ).toStrictEqual({
       fileName: "report.pdf",
       fileSize: 138_024,
       kind: "file",
@@ -234,7 +234,7 @@ describe(parseInboundMedia, () => {
     expect(
       parseInboundMedia(mediaMessage({ contentProvider: { type: "line" } }))
         ?.contentProvider
-    ).toEqual({ type: "line" });
+    ).toStrictEqual({ type: "line" });
   });
 
   it("keeps an external content provider and its URLs", () => {
@@ -248,7 +248,7 @@ describe(parseInboundMedia, () => {
           },
         })
       )?.contentProvider
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: "https://example.com/original.jpg",
       previewImageUrl: "https://example.com/preview.jpg",
       type: "external",
@@ -267,7 +267,7 @@ describe(parseInboundMedia, () => {
     ["a provider of an unknown type", { contentProvider: { type: "s3" } }],
     ["a provider that is not an object", { contentProvider: "line" }],
   ])("drops %s but keeps the attachment", (_label, overrides) => {
-    expect(parseInboundMedia(mediaMessage(overrides as never))).toEqual({
+    expect(parseInboundMedia(mediaMessage(overrides as never))).toStrictEqual({
       kind: "image",
       providerMessageId: "img-1",
     });
@@ -284,7 +284,7 @@ describe(parseInboundMedia, () => {
           },
         })
       )?.contentProvider
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: "https://example.com/original.jpg",
       type: "external",
     });
@@ -297,7 +297,7 @@ describe(parseInboundMedia, () => {
       total: 2,
     };
 
-    expect(parseInboundMedia(mediaMessage({ imageSet }))).toEqual({
+    expect(parseInboundMedia(mediaMessage({ imageSet }))).toStrictEqual({
       imageSet,
       kind: "image",
       providerMessageId: "img-1",
@@ -307,7 +307,7 @@ describe(parseInboundMedia, () => {
   it("keeps the set ID when an old Android client omits index and total", () => {
     expect(
       parseInboundMedia(mediaMessage({ imageSet: { id: "abc" } }))?.imageSet
-    ).toEqual({ id: "abc" });
+    ).toStrictEqual({ id: "abc" });
   });
 
   it("leaves imageSet off an image sent on its own", () => {
@@ -318,7 +318,7 @@ describe(parseInboundMedia, () => {
     ["an imageSet that is not an object", { imageSet: "x" }],
     ["an imageSet with an empty ID", { imageSet: { id: "" } }],
   ])("drops %s but keeps the attachment", (_label, overrides) => {
-    expect(parseInboundMedia(mediaMessage(overrides as never))).toEqual({
+    expect(parseInboundMedia(mediaMessage(overrides as never))).toStrictEqual({
       kind: "image",
       providerMessageId: "img-1",
     });
@@ -329,7 +329,7 @@ describe(parseInboundMedia, () => {
       parseInboundMedia(
         mediaMessage({ imageSet: { id: "abc", index: 0, total: -1 } })
       )
-    ).toEqual({
+    ).toStrictEqual({
       imageSet: { id: "abc" },
       kind: "image",
       providerMessageId: "img-1",

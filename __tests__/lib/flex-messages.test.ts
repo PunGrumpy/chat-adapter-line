@@ -215,12 +215,12 @@ describe("Flex Messages Utility", () => {
   describe("Postback Data Deserialization", () => {
     it("should deserialize id and value correctly", () => {
       const result = deserializePostbackData("id=btn-1&v=val-1");
-      expect(result).toEqual({ id: "btn-1", value: "val-1" });
+      expect(result).toStrictEqual({ id: "btn-1", value: "val-1" });
     });
 
     it("should deserialize id only", () => {
       const result = deserializePostbackData("id=btn-1");
-      expect(result).toEqual({ id: "btn-1", value: undefined });
+      expect(result).toStrictEqual({ id: "btn-1", value: undefined });
     });
 
     it("should return null for invalid data", () => {
@@ -309,7 +309,7 @@ describe("Flex Messages Utility", () => {
       };
 
       expect(flexMessage.altText).toBe("👋 Welcome\n🔥 on fire\n👀 details");
-      expect(contents.body.contents.map((item) => item.text)).toEqual([
+      expect(contents.body.contents.map((item) => item.text)).toStrictEqual([
         "👋 Welcome",
         "🔥 on fire",
         "👀 details",
@@ -472,7 +472,7 @@ describe("Flex Messages Utility", () => {
         })
       );
 
-      expect(footerActions(jsonRenderCard)).toEqual([
+      expect(footerActions(jsonRenderCard)).toStrictEqual([
         {
           label: "Open report",
           type: "uri",
@@ -528,7 +528,7 @@ describe("Flex Messages Utility", () => {
       });
       const [grid] = bubble.body?.contents ?? [];
 
-      expect(gridRows(grid)).toEqual([
+      expect(gridRows(grid)).toStrictEqual([
         ["เมนู", "ราคา"],
         ["ข้าวผัดกุ้ง 🍤", "120 บาท"],
         ["ต้มยำ 🌶️🌶️", "150 บาท"],
@@ -600,7 +600,7 @@ describe("Flex Messages Utility", () => {
         type: "text",
         weight: "bold",
       });
-      expect(gridRows(grid)).toEqual([
+      expect(gridRows(grid)).toStrictEqual([
         ["Month", "Signups", "Churn"],
         ["Jan", "3", "1"],
         ["Feb", "5", "2"],
@@ -630,7 +630,7 @@ describe("Flex Messages Utility", () => {
       const [title, grid] = bubble.body?.contents ?? [];
 
       expect(title).toMatchObject({ text: "Platforms", weight: "bold" });
-      expect(gridRows(grid)).toEqual([
+      expect(gridRows(grid)).toStrictEqual([
         ["iOS", "3", "75%"],
         ["Android", "1", "25%"],
       ]);
@@ -650,7 +650,7 @@ describe("Flex Messages Utility", () => {
         type: "card",
       });
 
-      expect(actions).toEqual([
+      expect(actions).toStrictEqual([
         { data: "id=yes", displayText: "Yes", label: "Yes", type: "postback" },
       ]);
     });
@@ -674,7 +674,7 @@ describe("Flex Messages Utility", () => {
         type: "card",
       });
 
-      expect(bubble.footer?.contents).toEqual([
+      expect(bubble.footer?.contents).toStrictEqual([
         {
           action: {
             label: "Docs",
@@ -695,7 +695,7 @@ describe("Flex Messages Utility", () => {
     it("percent-encodes a link button URL with Thai text", () => {
       expect(
         footerActions(cardWithUrl("https://th.wikipedia.org/wiki/กรุงเทพ"))
-      ).toEqual([
+      ).toStrictEqual([
         {
           label: "Go",
           type: "uri",
@@ -707,7 +707,7 @@ describe("Flex Messages Utility", () => {
     it.each(["tel:+66-2-123-4567", "line://ti/p/@linedevelopers"])(
       "keeps the link button URL %s as it is",
       (url) => {
-        expect(footerActions(cardWithUrl(url))).toEqual([
+        expect(footerActions(cardWithUrl(url))).toStrictEqual([
           { label: "Go", type: "uri", uri: url },
         ]);
       }
@@ -783,7 +783,7 @@ describe("Flex Messages Utility", () => {
       collect(message.contents);
 
       expect(texts).not.toContain("");
-      expect(texts).toEqual(
+      expect(texts).toStrictEqual(
         expect.arrayContaining(["Report", "Owner", "A", "1", "100%"])
       );
     });
@@ -834,7 +834,7 @@ describe("Flex Messages Utility", () => {
       const [field] = bubble.body?.contents ?? [];
 
       expect(field?.type).toBe("box");
-      expect(textsIn(field)).toEqual(["Owner", "Pun"]);
+      expect(textsIn(field)).toStrictEqual(["Owner", "Pun"]);
     });
 
     it("collects buttons from actions nested inside a section", () => {
@@ -854,7 +854,7 @@ describe("Flex Messages Utility", () => {
         type: "card",
       });
 
-      expect(actions).toEqual([
+      expect(actions).toStrictEqual([
         {
           data: "id=deep",
           displayText: "Deep",
@@ -902,7 +902,7 @@ describe("Flex Messages Utility", () => {
         type: "card",
       });
 
-      expect(texts).toEqual(["Still here"]);
+      expect(texts).toStrictEqual(["Still here"]);
     });
 
     it("leaves out the body of a card that only has buttons", () => {
@@ -970,7 +970,9 @@ describe("Flex Messages Utility", () => {
     });
 
     it("shows Empty Card only when the card has nothing at all", () => {
-      expect(bodyTexts({ children: [], type: "card" })).toEqual(["Empty Card"]);
+      expect(bodyTexts({ children: [], type: "card" })).toStrictEqual([
+        "Empty Card",
+      ]);
       expect(buildFlexMessage({ children: [], type: "card" }).altText).toBe(
         "Flex Message"
       );
@@ -981,8 +983,8 @@ describe("Flex Messages Utility", () => {
       (type) => {
         const bubble = bubbleOf(cardWithActions([sizeSelect({ type })]));
 
-        expect(textsIn(bubble.body)).toEqual(["Order"]);
-        expect(bubble.footer?.contents).toEqual([
+        expect(textsIn(bubble.body)).toStrictEqual(["Order"]);
+        expect(bubble.footer?.contents).toStrictEqual([
           expect.objectContaining({ text: "Pick a size", type: "text" }),
           {
             action: {
@@ -1022,7 +1024,7 @@ describe("Flex Messages Utility", () => {
         }),
       ]);
 
-      expect(footerItems(card)).toEqual([
+      expect(footerItems(card)).toStrictEqual([
         "text:Pick a size",
         "button:S",
         "button:M",
@@ -1039,7 +1041,7 @@ describe("Flex Messages Utility", () => {
         { id: "cancel", label: "Cancel", type: "button" },
       ]);
 
-      expect(footerItems(card)).toEqual([
+      expect(footerItems(card)).toStrictEqual([
         "button:Approve",
         "text:Pick a size",
         "button:S",
@@ -1059,7 +1061,7 @@ describe("Flex Messages Utility", () => {
             ? [[component.action.label, component.style]]
             : []
         )
-      ).toEqual([
+      ).toStrictEqual([
         ["S", "secondary"],
         ["M", "primary"],
       ]);
@@ -1069,14 +1071,14 @@ describe("Flex Messages Utility", () => {
       const bubble = bubbleOf(cardWithActions([sizeSelect({ id: "" })]));
 
       expect(bubble.footer).toBeUndefined();
-      expect(textsIn(bubble.body)).toEqual(["Order"]);
+      expect(textsIn(bubble.body)).toStrictEqual(["Order"]);
     });
 
     it("renders no label for a select without options", () => {
       const bubble = bubbleOf(cardWithActions([sizeSelect({ options: [] })]));
 
       expect(bubble.footer).toBeUndefined();
-      expect(textsIn(bubble.body)).toEqual(["Order"]);
+      expect(textsIn(bubble.body)).toStrictEqual(["Order"]);
     });
 
     it("cuts an option label at 40 characters like a button label", () => {
@@ -1092,7 +1094,10 @@ describe("Flex Messages Utility", () => {
       const [first] = footerActions(cardWithActions([sizeSelect()]));
       const data = first?.type === "postback" ? (first.data ?? "") : "";
 
-      expect(deserializePostbackData(data)).toEqual({ id: "size", value: "s" });
+      expect(deserializePostbackData(data)).toStrictEqual({
+        id: "size",
+        value: "s",
+      });
     });
   });
 
@@ -1118,7 +1123,7 @@ describe("Flex Messages Utility", () => {
         contents: bubble,
       });
 
-      expect(message).toEqual({
+      expect(message).toStrictEqual({
         altText: "A bubble",
         contents: bubble,
         type: "flex",
@@ -1134,7 +1139,7 @@ describe("Flex Messages Utility", () => {
         contents: carousel,
       });
 
-      expect(message).toEqual({
+      expect(message).toStrictEqual({
         altText: "Two bubbles",
         contents: carousel,
         type: "flex",

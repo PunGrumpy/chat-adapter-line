@@ -27,7 +27,7 @@ const textMessage = (
 
 describe(parseInboundEmojis, () => {
   it("returns an empty array when the message carries no emoji", () => {
-    expect(parseInboundEmojis(textMessage())).toEqual([]);
+    expect(parseInboundEmojis(textMessage())).toStrictEqual([]);
   });
 
   it("reads the position and identifiers of each emoji", () => {
@@ -40,7 +40,7 @@ describe(parseInboundEmojis, () => {
       })
     );
 
-    expect(emojis).toEqual([
+    expect(emojis).toStrictEqual([
       { emojiId: "001", index: 13, length: 6, productId: PRODUCT_ID },
       { emojiId: "002", index: 24, length: 7, productId: PRODUCT_ID },
     ]);
@@ -55,13 +55,13 @@ describe(parseInboundEmojis, () => {
         id: "msg-1",
         type: "text",
       } as never)
-    ).toEqual([]);
+    ).toStrictEqual([]);
   });
 
   it("returns an empty array when emojis is not an array", () => {
     expect(
       parseInboundEmojis(textMessage({ emojis: "(love)" as never }))
-    ).toEqual([]);
+    ).toStrictEqual([]);
   });
 
   it.each([
@@ -98,7 +98,7 @@ describe(parseInboundEmojis, () => {
       })
     );
 
-    expect(emojis).toEqual([
+    expect(emojis).toStrictEqual([
       { emojiId: "002", index: 24, length: 7, productId: PRODUCT_ID },
     ]);
   });
@@ -111,11 +111,11 @@ describe(normalizeEmojiSegments, () => {
       { emojiId: "001", index: 2, productId: PRODUCT_ID },
     ]);
 
-    expect(segments.map((segment) => segment.index)).toEqual([2, 6]);
+    expect(segments.map((segment) => segment.index)).toStrictEqual([2, 6]);
   });
 
   it("accepts an empty list", () => {
-    expect(normalizeEmojiSegments("hi", [])).toEqual([]);
+    expect(normalizeEmojiSegments("hi", [])).toStrictEqual([]);
   });
 
   it.each([

@@ -270,12 +270,12 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     const result = await adapter.postMessage(THREAD_ID, "Hello");
 
     const requests = await sendRequests();
-    expect(requests.map(({ url }) => url)).toEqual([
+    expect(requests.map(({ url }) => url)).toStrictEqual([
       "https://api.line.me/v2/bot/message/reply",
       "https://api.line.me/v2/bot/message/push",
     ]);
     expect(requests[0]?.body).toMatchObject({ replyToken: REPLY_TOKEN });
-    expect(requests[1]?.body).toEqual({
+    expect(requests[1]?.body).toStrictEqual({
       messages: [{ text: "Hello", type: "text" }],
       to: USER_ID,
     });
@@ -387,7 +387,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       url: "https://api.line.me/v2/bot/message/broadcast",
     });
     expect(requests[0]?.headers.get("x-line-retry-key")).toBe(RETRY_KEY);
-    expect(result).toEqual({ messageCount: 1, requestId: "req-1" });
+    expect(result).toStrictEqual({ messageCount: 1, requestId: "req-1" });
   });
 
   it("multicasts to its recipients with the retry key and returns the request ID", async () => {
@@ -407,7 +407,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       url: "https://api.line.me/v2/bot/message/multicast",
     });
     expect(requests[0]?.headers.get("x-line-retry-key")).toBe(RETRY_KEY);
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       messageCount: 1,
       recipientCount: 2,
       requestId: "req-2",
@@ -437,7 +437,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(requests[0]?.headers.get("authorization")).toBe(
         `Bearer ${CHANNEL_ACCESS_TOKEN}`
       );
-      expect(user).toEqual({
+      expect(user).toStrictEqual({
         avatarUrl: "https://profile.line-scdn.net/alice",
         fullName: "Alice",
         isBot: false,
@@ -511,7 +511,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
         await adapter.reply(THREAD_ID, message.id, postable as never);
 
-        await expect(repliedMessages()).resolves.toEqual([
+        await expect(repliedMessages()).resolves.toStrictEqual([
           expect.objectContaining({ ...sent, quoteToken: "qt-1" }),
         ]);
       }

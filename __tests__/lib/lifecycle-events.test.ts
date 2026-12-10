@@ -62,7 +62,7 @@ describe(toLifecycleEvent, () => {
   it("flattens the event onto the public shape", () => {
     const event = rawEvent({ replyToken: "rt-1" });
 
-    expect(toLifecycleEvent(event, threadId, "u-123")).toEqual({
+    expect(toLifecycleEvent(event, threadId, "u-123")).toStrictEqual({
       isRedelivery: false,
       mode: "active",
       raw: event,
@@ -120,7 +120,7 @@ describe(toLifecycleEvent, () => {
       "g-1"
     );
 
-    expect(event.members).toEqual(["u-1", "u-2"]);
+    expect(event.members).toStrictEqual(["u-1", "u-2"]);
     expect(event.sourceType).toBe("group");
     expect(event.userId).toBeUndefined();
   });
@@ -136,7 +136,7 @@ describe(toLifecycleEvent, () => {
         "line:ch-1:room:r-1",
         "r-1"
       ).members
-    ).toEqual(["u-1"]);
+    ).toStrictEqual(["u-1"]);
   });
 
   it("drops members LINE reports without a user ID", () => {

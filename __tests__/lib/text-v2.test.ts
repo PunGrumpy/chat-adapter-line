@@ -13,11 +13,11 @@ const ENCODED_EMOJI = "{emoji0}";
 
 describe(buildTextMessage, () => {
   it("builds a plain text message without options", () => {
-    expect(buildTextMessage("hi")).toEqual({ text: "hi", type: "text" });
+    expect(buildTextMessage("hi")).toStrictEqual({ text: "hi", type: "text" });
   });
 
   it("adds the quote token to a plain text message", () => {
-    expect(buildTextMessage("hi", { quoteToken: "qt" })).toEqual({
+    expect(buildTextMessage("hi", { quoteToken: "qt" })).toStrictEqual({
       quoteToken: "qt",
       text: "hi",
       type: "text",
@@ -25,7 +25,7 @@ describe(buildTextMessage, () => {
   });
 
   it("treats an empty mentions array as plain text", () => {
-    expect(buildTextMessage("hi", { mentions: [] })).toEqual({
+    expect(buildTextMessage("hi", { mentions: [] })).toStrictEqual({
       text: "hi",
       type: "text",
     });
@@ -36,7 +36,7 @@ describe(buildTextMessage, () => {
       buildTextMessage("Hello @Alice, welcome", {
         mentions: [{ index: 6, length: 6, userId: "U-alice" }],
       })
-    ).toEqual({
+    ).toStrictEqual({
       substitution: {
         mention0: {
           mentionee: { type: "user", userId: "U-alice" },
@@ -53,7 +53,7 @@ describe(buildTextMessage, () => {
       buildTextMessage("@everyone hi", {
         mentions: [{ all: true, index: 0, length: 9 }],
       })
-    ).toEqual({
+    ).toStrictEqual({
       substitution: {
         mention0: { mentionee: { type: "all" }, type: "mention" },
       },
@@ -70,7 +70,7 @@ describe(buildTextMessage, () => {
       ],
     });
 
-    expect(message).toEqual({
+    expect(message).toStrictEqual({
       substitution: {
         mention0: {
           mentionee: { type: "user", userId: "U-a" },
@@ -172,7 +172,7 @@ describe(buildTextMessage, () => {
       buildTextMessage("Hello $", {
         emojis: [{ emojiId: "001", index: 6, productId: PRODUCT_ID }],
       })
-    ).toEqual({
+    ).toStrictEqual({
       substitution: {
         emoji0: { emojiId: "001", productId: PRODUCT_ID, type: "emoji" },
       },
@@ -182,7 +182,7 @@ describe(buildTextMessage, () => {
   });
 
   it("stays a plain text message when emojis is empty", () => {
-    expect(buildTextMessage("hi", { emojis: [] })).toEqual({
+    expect(buildTextMessage("hi", { emojis: [] })).toStrictEqual({
       text: "hi",
       type: "text",
     });
@@ -210,7 +210,7 @@ describe(buildTextMessage, () => {
       mentions: [{ index: 0, length: 6, userId: "U1" }],
     });
 
-    expect(message).toEqual({
+    expect(message).toStrictEqual({
       substitution: {
         emoji0: { emojiId: "001", productId: PRODUCT_ID, type: "emoji" },
         mention0: {
@@ -359,7 +359,7 @@ describe(buildTextMessages, () => {
   it("keeps text of exactly the LINE limit in one message with its quote token", () => {
     const text = "a".repeat(MAX_TEXT_LENGTH);
 
-    expect(buildTextMessages(text, { quoteToken: "qt" })).toEqual([
+    expect(buildTextMessages(text, { quoteToken: "qt" })).toStrictEqual([
       { quoteToken: "qt", text, type: "text" },
     ]);
   });
@@ -369,7 +369,7 @@ describe(buildTextMessages, () => {
       buildTextMessages("Hello @Alice, welcome", {
         mentions: [{ index: 6, length: 6, userId: "U-alice" }],
       })
-    ).toEqual([
+    ).toStrictEqual([
       {
         substitution: {
           mention0: {
@@ -386,7 +386,7 @@ describe(buildTextMessages, () => {
   it("splits text one character over the limit in two", () => {
     const messages = buildTextMessages("a".repeat(MAX_TEXT_LENGTH + 1));
 
-    expect(messages).toEqual([
+    expect(messages).toStrictEqual([
       { text: "a".repeat(MAX_TEXT_LENGTH), type: "text" },
       { text: "a", type: "text" },
     ]);

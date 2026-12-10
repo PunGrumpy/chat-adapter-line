@@ -25,16 +25,16 @@ const textsOf = (messages: messagingApi.Message[]): string[] =>
 
 describe(toLineMessages, () => {
   it("converts a string to a text message", () => {
-    expect(toLineMessages("hi", converter)).toEqual([
+    expect(toLineMessages("hi", converter)).toStrictEqual([
       { text: "hi", type: "text" },
     ]);
   });
 
   it("converts raw, markdown, and ast postables to text", () => {
-    expect(toLineMessages({ raw: "r" }, converter)).toEqual([
+    expect(toLineMessages({ raw: "r" }, converter)).toStrictEqual([
       { text: "r", type: "text" },
     ]);
-    expect(toLineMessages({ markdown: "**m**" }, converter)).toEqual([
+    expect(toLineMessages({ markdown: "**m**" }, converter)).toStrictEqual([
       { text: "m", type: "text" },
     ]);
     expect(
@@ -52,7 +52,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toEqual([{ text: "a", type: "text" }]);
+    ).toStrictEqual([{ text: "a", type: "text" }]);
   });
 
   it("renders markdown and ast postables without rewriting their text", () => {
@@ -61,33 +61,33 @@ describe(toLineMessages, () => {
         { markdown: "Get https://example.com/my_report_2024.pdf now" },
         converter
       )
-    ).toEqual([
+    ).toStrictEqual([
       { text: "Get https://example.com/my_report_2024.pdf now", type: "text" },
     ]);
     expect(
       toLineMessages({ ast: parseMarkdown("Use `my_var * 2`") }, converter)
-    ).toEqual([{ text: "Use my_var * 2", type: "text" }]);
+    ).toStrictEqual([{ text: "Use my_var * 2", type: "text" }]);
   });
 
   it("sends the Chat SDK's emoji placeholders to LINE as Unicode emoji", () => {
-    expect(toLineMessages(`${emoji.thumbs_up} Great job`, converter)).toEqual([
-      { text: "👍 Great job", type: "text" },
-    ]);
+    expect(
+      toLineMessages(`${emoji.thumbs_up} Great job`, converter)
+    ).toStrictEqual([{ text: "👍 Great job", type: "text" }]);
     expect(
       toLineMessages({ text: `${emoji.thumbs_up} Great job` }, converter)
-    ).toEqual([{ text: "👍 Great job", type: "text" }]);
-    expect(toLineMessages({ raw: `${emoji.fire} hot` }, converter)).toEqual([
-      { text: "🔥 hot", type: "text" },
-    ]);
+    ).toStrictEqual([{ text: "👍 Great job", type: "text" }]);
+    expect(
+      toLineMessages({ raw: `${emoji.fire} hot` }, converter)
+    ).toStrictEqual([{ text: "🔥 hot", type: "text" }]);
     expect(
       toLineMessages({ markdown: `**${emoji.wave}** hi` }, converter)
-    ).toEqual([{ text: "👋 hi", type: "text" }]);
+    ).toStrictEqual([{ text: "👋 hi", type: "text" }]);
     expect(
       toLineMessages(
         { ast: parseMarkdown(`${emoji.wave} _hi_ ${emoji.fire}`) },
         converter
       )
-    ).toEqual([{ text: "👋 hi 🔥", type: "text" }]);
+    ).toStrictEqual([{ text: "👋 hi 🔥", type: "text" }]);
   });
 
   it("converts placeholders when mentions and emojis are empty", () => {
@@ -96,7 +96,7 @@ describe(toLineMessages, () => {
         { emojis: [], mentions: [], text: `${emoji.wave} hi` },
         converter
       )
-    ).toEqual([{ text: "👋 hi", type: "text" }]);
+    ).toStrictEqual([{ text: "👋 hi", type: "text" }]);
   });
 
   it("rejects placeholders next to positioned mentions or LINE emoji", () => {
@@ -212,7 +212,7 @@ describe(toLineMessages, () => {
         { flex: { altText: "Bubble", contents } } as never,
         converter
       )
-    ).toEqual([{ altText: "Bubble", contents, type: "flex" }]);
+    ).toStrictEqual([{ altText: "Bubble", contents, type: "flex" }]);
   });
 
   it("rejects quote tokens and mentions on a flex postable", () => {
@@ -240,7 +240,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toEqual([
+    ).toStrictEqual([
       {
         duration: 5000,
         originalContentUrl: "https://cdn.example.com/a.m4a",
@@ -255,7 +255,7 @@ describe(toLineMessages, () => {
         { sticker: { packageId: "446", stickerId: "1988" } },
         converter
       )
-    ).toEqual([{ packageId: "446", stickerId: "1988", type: "sticker" }]);
+    ).toStrictEqual([{ packageId: "446", stickerId: "1988", type: "sticker" }]);
   });
 
   it("carries a quote token on a sticker postable", () => {
@@ -267,7 +267,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toEqual([
+    ).toStrictEqual([
       {
         packageId: "446",
         quoteToken: "qt-1",
@@ -302,7 +302,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toEqual([
+    ).toStrictEqual([
       {
         address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
         latitude: 35.67966,
@@ -349,7 +349,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toEqual([
+    ).toStrictEqual([
       {
         substitution: {
           emoji0: {
@@ -428,7 +428,7 @@ describe(toLineMessages, () => {
           } as never,
           converter
         )
-      ).toEqual([
+      ).toStrictEqual([
         {
           originalContentUrl: "https://example.com/original.mp4",
           previewImageUrl: "https://example.com/preview.jpg",
@@ -487,7 +487,7 @@ describe(toLineMessages, () => {
   it("carries a quote token on text-rendering postables", () => {
     expect(
       toLineMessages({ markdown: "hi", quoteToken: "qt" }, converter)
-    ).toEqual([{ quoteToken: "qt", text: "hi", type: "text" }]);
+    ).toStrictEqual([{ quoteToken: "qt", text: "hi", type: "text" }]);
   });
 
   it("rejects a non-string quote token", () => {
@@ -531,7 +531,7 @@ describe(toLineMessages, () => {
     expect(messages).toHaveLength(3);
     expect(texts).toHaveLength(3);
     expect(texts.every((text) => text.length <= MAX_TEXT_LENGTH)).toBe(true);
-    expect(texts.join(" ").split(" ")).toEqual(words);
+    expect(texts.join(" ").split(" ")).toStrictEqual(words);
   });
 
   it.each(["text", "raw", "markdown"] as const)(
@@ -611,13 +611,13 @@ describe(toLineMessages, () => {
 
 describe(toBatchLineMessages, () => {
   it("wraps a single postable", () => {
-    expect(toBatchLineMessages("hi", converter)).toEqual([
+    expect(toBatchLineMessages("hi", converter)).toStrictEqual([
       { text: "hi", type: "text" },
     ]);
   });
 
   it("flattens several postables in order", () => {
-    expect(toBatchLineMessages(["a", { raw: "b" }], converter)).toEqual([
+    expect(toBatchLineMessages(["a", { raw: "b" }], converter)).toStrictEqual([
       { text: "a", type: "text" },
       { text: "b", type: "text" },
     ]);

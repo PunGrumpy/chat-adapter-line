@@ -281,7 +281,7 @@ describe(toPlainText, () => {
 
     expect(first).toBe("- [ ] parent\n  - [x] child\n  - plain");
     expect(second).toBe(first);
-    expect(ast).toEqual(original);
+    expect(ast).toStrictEqual(original);
   });
 
   it("keeps inline HTML as written", () => {

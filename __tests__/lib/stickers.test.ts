@@ -23,7 +23,7 @@ const stickerMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
 
 describe(parseInboundSticker, () => {
   it("reads the sticker identity", () => {
-    expect(parseInboundSticker(stickerMessage())).toEqual({
+    expect(parseInboundSticker(stickerMessage())).toStrictEqual({
       packageId: "446",
       resourceType: "STATIC",
       stickerId: "1988",
@@ -55,7 +55,7 @@ describe(parseInboundSticker, () => {
       })
     );
 
-    expect(sticker).toEqual({
+    expect(sticker).toStrictEqual({
       keywords: ["thanks", "bow"],
       packageId: "446",
       resourceType: "MESSAGE",
@@ -86,7 +86,7 @@ describe(parseInboundSticker, () => {
       })
     );
 
-    expect(sticker).toEqual({ packageId: "446", stickerId: "1988" });
+    expect(sticker).toStrictEqual({ packageId: "446", stickerId: "1988" });
   });
 });
 
@@ -94,7 +94,7 @@ describe(buildStickerMessage, () => {
   it("builds a native sticker message", () => {
     expect(
       buildStickerMessage({ packageId: "446", stickerId: "1988" })
-    ).toEqual({ packageId: "446", stickerId: "1988", type: "sticker" });
+    ).toStrictEqual({ packageId: "446", stickerId: "1988", type: "sticker" });
   });
 
   it("carries a quote token", () => {
@@ -103,7 +103,7 @@ describe(buildStickerMessage, () => {
         { packageId: "446", stickerId: "1988" },
         { quoteToken: "qt-1" }
       )
-    ).toEqual({
+    ).toStrictEqual({
       packageId: "446",
       quoteToken: "qt-1",
       stickerId: "1988",
@@ -116,7 +116,7 @@ describe(buildStickerMessage, () => {
       stickerMessage({ keywords: ["thanks"] })
     );
 
-    expect(buildStickerMessage(inbound)).toEqual({
+    expect(buildStickerMessage(inbound)).toStrictEqual({
       packageId: "446",
       stickerId: "1988",
       type: "sticker",
@@ -154,7 +154,7 @@ describe(buildStickerMessage, () => {
         resourceType: "HOLOGRAM",
         stickerId: "1988",
       })
-    ).toEqual({ packageId: "446", stickerId: "1988", type: "sticker" });
+    ).toStrictEqual({ packageId: "446", stickerId: "1988", type: "sticker" });
   });
 
   it("rejects a resource type that is not a string", () => {

@@ -33,7 +33,7 @@ describe(encodeThreadId, () => {
 describe(decodeThreadId, () => {
   it("decodes a valid user thread ID", () => {
     const result = decodeThreadId("line:ch-123:user:u-abc");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-123",
       sourceId: "u-abc",
       sourceType: "user",
@@ -42,7 +42,7 @@ describe(decodeThreadId, () => {
 
   it("decodes a valid group thread ID", () => {
     const result = decodeThreadId("line:ch-456:group:g-xyz");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-456",
       sourceId: "g-xyz",
       sourceType: "group",
@@ -51,7 +51,7 @@ describe(decodeThreadId, () => {
 
   it("decodes a valid room thread ID", () => {
     const result = decodeThreadId("line:ch-789:room:r-111");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-789",
       sourceId: "r-111",
       sourceType: "room",
@@ -60,7 +60,7 @@ describe(decodeThreadId, () => {
 
   it("recovers sourceId containing colons", () => {
     const result = decodeThreadId("line:ch-1:user:u:with:colons");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-1",
       sourceId: "u:with:colons",
       sourceType: "user",

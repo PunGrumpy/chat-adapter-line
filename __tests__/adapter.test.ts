@@ -321,7 +321,7 @@ describe(LineFormatConverter, () => {
   it("reads LINE text literally instead of as Markdown", () => {
     const converter = new LineFormatConverter();
 
-    expect(converter.toAst("__init__.py and *b*")).toEqual({
+    expect(converter.toAst("__init__.py and *b*")).toStrictEqual({
       children: [
         {
           children: [{ type: "text", value: "__init__.py and *b*" }],
@@ -618,7 +618,7 @@ describe(LineAdapter, () => {
   describe("decodeThreadId", () => {
     it("decodes a valid thread ID", () => {
       const result = adapter.decodeThreadId("line:ch-123:user:u-abc");
-      expect(result).toEqual({
+      expect(result).toStrictEqual({
         channelId: "ch-123",
         sourceId: "u-abc",
         sourceType: "user",
@@ -1522,7 +1522,7 @@ describe(LineAdapter, () => {
       } as never);
       const message = adapter.parseMessage(event);
 
-      expect(message.sticker).toEqual({
+      expect(message.sticker).toStrictEqual({
         keywords: ["thanks"],
         packageId: "446",
         resourceType: "STATIC",
@@ -1579,7 +1579,7 @@ describe(LineAdapter, () => {
       } as never);
       const message = adapter.parseMessage(event);
 
-      expect(message.location).toEqual({
+      expect(message.location).toStrictEqual({
         address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
         latitude: 35.67966,
         longitude: 139.73669,
@@ -1621,7 +1621,7 @@ describe(LineAdapter, () => {
         ...overrides,
       } as never);
 
-      expect(adapter.parseMessage(event).location).toEqual({
+      expect(adapter.parseMessage(event).location).toStrictEqual({
         latitude: 35.67966,
         longitude: 139.73669,
       });
@@ -1645,7 +1645,7 @@ describe(LineAdapter, () => {
       } as never);
       const message = adapter.parseMessage(event);
 
-      expect(message.emojis).toEqual([
+      expect(message.emojis).toStrictEqual([
         {
           emojiId: "001",
           index: 13,
@@ -1667,12 +1667,12 @@ describe(LineAdapter, () => {
       } as never);
       const message = adapter.parseMessage(event);
 
-      expect(message.emojis).toEqual([]);
+      expect(message.emojis).toStrictEqual([]);
       expect(message.text).toBe("Good morning (love)");
     });
 
     it("reports no emoji on a plain text message", () => {
-      expect(adapter.parseMessage(makeEvent()).emojis).toEqual([]);
+      expect(adapter.parseMessage(makeEvent()).emojis).toStrictEqual([]);
     });
 
     const kindsWithQuoteToken = [
@@ -1763,7 +1763,7 @@ describe(LineAdapter, () => {
       } as never);
       const message = adapter.parseMessage(event);
 
-      expect(message.media).toEqual({
+      expect(message.media).toStrictEqual({
         contentProvider: { type: "line" },
         duration: 60_000,
         kind: "video",
@@ -1955,7 +1955,7 @@ describe(LineAdapter, () => {
       const [attachment]: StoredAttachment[] =
         adapter.parseMessage(event).attachments;
 
-      expect(attachment.fetchMetadata).toEqual({ messageId: "img-1" });
+      expect(attachment.fetchMetadata).toStrictEqual({ messageId: "img-1" });
     });
 
     it("leaves fetchMetadata unset for a file the sender's app hosts", () => {
@@ -2660,7 +2660,7 @@ describe(LineAdapter, () => {
 
       expect(
         mocks.replyMessage.mock.calls.map(([request]) => request.replyToken)
-      ).toEqual(["reply-2", "reply-1"]);
+      ).toStrictEqual(["reply-2", "reply-1"]);
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
 
@@ -3193,7 +3193,7 @@ describe(LineAdapter, () => {
     it("resolves to an empty page", async () => {
       await expect(
         adapter.fetchMessages("line:bot-123:user:u-123")
-      ).resolves.toEqual({ messages: [] });
+      ).resolves.toStrictEqual({ messages: [] });
     });
   });
 
@@ -3219,7 +3219,7 @@ describe(LineAdapter, () => {
 
       expect(mocks.getProfile).toHaveBeenCalledExactlyOnceWith("u-123");
       expect(result.isDM).toBe(true);
-      expect(result.metadata).toEqual({ displayName: "John Doe" });
+      expect(result.metadata).toStrictEqual({ displayName: "John Doe" });
     });
 
     it("handles user fetch failure gracefully", async () => {
@@ -3228,7 +3228,7 @@ describe(LineAdapter, () => {
       const result = await adapter.fetchThread("line:bot-123:user:u-123");
 
       expect(result.isDM).toBe(true);
-      expect(result.metadata).toEqual({});
+      expect(result.metadata).toStrictEqual({});
     });
 
     it("fetches group thread info", async () => {
@@ -3242,7 +3242,7 @@ describe(LineAdapter, () => {
       expect(mocks.getGroupSummary).toHaveBeenCalledExactlyOnceWith("g-123");
       expect(result.isDM).toBe(false);
       expect(result.channelName).toBe("My Group");
-      expect(result.metadata).toEqual({ groupName: "My Group" });
+      expect(result.metadata).toStrictEqual({ groupName: "My Group" });
     });
 
     it("degrades a user thread LINE cannot find instead of throwing", async () => {
@@ -3253,7 +3253,7 @@ describe(LineAdapter, () => {
       const result = await adapter.fetchThread("line:bot-123:user:u-404");
 
       expect(result.isDM).toBe(true);
-      expect(result.metadata).toEqual({});
+      expect(result.metadata).toStrictEqual({});
     });
 
     it("handles group fetch failure gracefully", async () => {
@@ -3278,7 +3278,7 @@ describe(LineAdapter, () => {
       });
       const result = await adapter.fetchThread("line:bot-123:user:u-429");
 
-      expect(result.metadata).toEqual({ displayName: "John Doe" });
+      expect(result.metadata).toStrictEqual({ displayName: "John Doe" });
     });
 
     it("rethrows a 429 instead of caching a degraded group thread", async () => {
@@ -3293,7 +3293,7 @@ describe(LineAdapter, () => {
       const result = await adapter.fetchThread("line:bot-123:room:r-123");
 
       expect(result.isDM).toBe(false);
-      expect(result.metadata).toEqual({ sourceType: "room" });
+      expect(result.metadata).toStrictEqual({ sourceType: "room" });
       expect(mocks.getProfile).not.toHaveBeenCalled();
       expect(mocks.getGroupSummary).not.toHaveBeenCalled();
     });
@@ -3642,7 +3642,7 @@ describe(LineAdapter, () => {
         userId: USER_ID,
       });
 
-      await expect(adapter.getUser(USER_ID)).resolves.toEqual({
+      await expect(adapter.getUser(USER_ID)).resolves.toStrictEqual({
         avatarUrl: "https://profile.line-scdn.net/alice",
         fullName: "Alice",
         isBot: false,
@@ -3752,7 +3752,7 @@ describe(LineAdapter, () => {
         { messages: [{ text: "Hello everyone", type: "text" }] },
         RETRY_KEY
       );
-      expect(result).toEqual({ messageCount: 1, requestId: "req-b" });
+      expect(result).toStrictEqual({ messageCount: 1, requestId: "req-b" });
     });
 
     it("broadcasts several postables in one request", async () => {
@@ -3857,7 +3857,7 @@ describe(LineAdapter, () => {
         },
         RETRY_KEY
       );
-      expect(result).toEqual({
+      expect(result).toStrictEqual({
         messageCount: 1,
         recipientCount: 2,
         requestId: "req-m",
@@ -3976,7 +3976,7 @@ describe(LineAdapter, () => {
 
       await adapter.reply(threadId, message.id, { markdown: "**hi**" });
 
-      expect(repliedMessages()).toEqual([
+      expect(repliedMessages()).toStrictEqual([
         { quoteToken: "qt-1", text: "hi", type: "text" },
       ]);
     });
@@ -3986,7 +3986,7 @@ describe(LineAdapter, () => {
 
       await adapter.reply(threadId, message.id, "a".repeat(6000));
 
-      expect(repliedMessages()).toEqual([
+      expect(repliedMessages()).toStrictEqual([
         { quoteToken: "qt-1", text: "a".repeat(5000), type: "text" },
         { text: "a".repeat(1000), type: "text" },
       ]);
@@ -3999,7 +3999,7 @@ describe(LineAdapter, () => {
         sticker: { packageId: "446", stickerId: "1988" },
       });
 
-      expect(repliedMessages()).toEqual([
+      expect(repliedMessages()).toStrictEqual([
         {
           packageId: "446",
           quoteToken: "qt-1",
@@ -4041,7 +4041,7 @@ describe(LineAdapter, () => {
         text: "hi",
       });
 
-      expect(repliedMessages()).toEqual([
+      expect(repliedMessages()).toStrictEqual([
         { quoteToken: "explicit", text: "hi", type: "text" },
       ]);
     });
@@ -4051,7 +4051,7 @@ describe(LineAdapter, () => {
 
       await adapter.reply(threadId, "evt-unknown", "hi");
 
-      expect(repliedMessages()).toEqual([{ text: "hi", type: "text" }]);
+      expect(repliedMessages()).toStrictEqual([{ text: "hi", type: "text" }]);
     });
 
     it("does not use a quote token in a chat other than its own", async () => {
@@ -4073,7 +4073,7 @@ describe(LineAdapter, () => {
         adapter.reply(threadId, message.id, "hi")
       ).resolves.toMatchObject({ id: "replied-1" });
 
-      expect(repliedMessages()).toEqual([{ text: "hi", type: "text" }]);
+      expect(repliedMessages()).toStrictEqual([{ text: "hi", type: "text" }]);
       expect(logger.warn).toHaveBeenCalledWith(
         "Failed to read a quote token",
         expect.objectContaining({ messageId: message.id, threadId })
@@ -4614,7 +4614,7 @@ describe(LineAdapter, () => {
         return (message as messagingApi.TextMessage).text;
       });
       expect(texts.every((text) => text.length <= 5000)).toBe(true);
-      expect(texts.join(" ").split(" ")).toEqual(words);
+      expect(texts.join(" ").split(" ")).toStrictEqual(words);
       expect(result.id).toBe("replied-1");
     });
 
@@ -4934,7 +4934,7 @@ describe(LineAdapter, () => {
 
       expect(message).toBeInstanceOf(LineMessage);
       expect(message.quoteToken).toBe("qt-1");
-      expect(message.mentions).toEqual([]);
+      expect(message.mentions).toStrictEqual([]);
       expect(message.isMention).toBe(false);
     });
 
@@ -4964,7 +4964,7 @@ describe(LineAdapter, () => {
         })
       );
 
-      expect(message.mentions).toEqual([
+      expect(message.mentions).toStrictEqual([
         { index: 0, isSelf: false, length: 6, type: "user", userId: "U-alice" },
         { index: 7, length: 4, type: "all" },
         { index: 12, length: 4, type: "user" },
@@ -5011,7 +5011,7 @@ describe(LineAdapter, () => {
         })
       );
 
-      expect(message.mentions).toEqual([
+      expect(message.mentions).toStrictEqual([
         { index: 9, length: 2, type: "user", userId: "U-ok" },
       ]);
     });
@@ -5023,7 +5023,7 @@ describe(LineAdapter, () => {
         })
       );
 
-      expect(message.mentions).toEqual([]);
+      expect(message.mentions).toStrictEqual([]);
       expect(message.quoteToken).toBe("qt-img");
     });
 

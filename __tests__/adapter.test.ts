@@ -3001,6 +3001,30 @@ describe("LineAdapter", () => {
 
       expect(mocks.getProfile).toHaveBeenCalledTimes(2);
     });
+
+    it("looks a thread up again once 500 newer threads are cached", async () => {
+      mocks.getProfile.mockResolvedValue({ displayName: "John" });
+
+      await adapter.fetchThread("line:bot-123:user:u-0");
+      for (let index = 1; index <= 500; index += 1) {
+        await adapter.fetchThread(`line:bot-123:user:u-${index}`);
+      }
+      await adapter.fetchThread("line:bot-123:user:u-0");
+
+      expect(mocks.getProfile).toHaveBeenCalledTimes(502);
+    });
+
+    it("keeps a thread cached while 499 newer threads are", async () => {
+      mocks.getProfile.mockResolvedValue({ displayName: "John" });
+
+      await adapter.fetchThread("line:bot-123:user:u-0");
+      for (let index = 1; index <= 499; index += 1) {
+        await adapter.fetchThread(`line:bot-123:user:u-${index}`);
+      }
+      await adapter.fetchThread("line:bot-123:user:u-0");
+
+      expect(mocks.getProfile).toHaveBeenCalledTimes(500);
+    });
   });
 
   describe("startTyping", () => {
@@ -3054,6 +3078,16 @@ describe("LineAdapter", () => {
       }
 
       expect(mocks.showLoadingAnimation).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the animation again once 500 newer chats have typed", async () => {
+      await adapter.startTyping("line:bot-123:user:u-0");
+      for (let index = 1; index <= 500; index += 1) {
+        await adapter.startTyping(`line:bot-123:user:u-${index}`);
+      }
+      await adapter.startTyping("line:bot-123:user:u-0");
+
+      expect(mocks.showLoadingAnimation).toHaveBeenCalledTimes(502);
     });
 
     it("shows the loading animation again after the bot sends", async () => {

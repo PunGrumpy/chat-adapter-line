@@ -289,4 +289,50 @@ describe("parseInboundMedia", () => {
       type: "external",
     });
   });
+
+  it("reports which set of photos an image was sent with", () => {
+    const imageSet = {
+      id: "E005D41A7288F41B65593ED38FF6E9834B046AB36A37921A56BC236F13A91855",
+      index: 1,
+      total: 2,
+    };
+
+    expect(parseInboundMedia(mediaMessage({ imageSet }))).toEqual({
+      imageSet,
+      kind: "image",
+      providerMessageId: "img-1",
+    });
+  });
+
+  it("keeps the set ID when an old Android client omits index and total", () => {
+    expect(
+      parseInboundMedia(mediaMessage({ imageSet: { id: "abc" } }))?.imageSet
+    ).toEqual({ id: "abc" });
+  });
+
+  it("leaves imageSet off an image sent on its own", () => {
+    expect(parseInboundMedia(mediaMessage())).not.toHaveProperty("imageSet");
+  });
+
+  it.each([
+    ["an imageSet that is not an object", { imageSet: "x" }],
+    ["an imageSet with an empty ID", { imageSet: { id: "" } }],
+  ])("drops %s but keeps the attachment", (_label, overrides) => {
+    expect(parseInboundMedia(mediaMessage(overrides as never))).toEqual({
+      kind: "image",
+      providerMessageId: "img-1",
+    });
+  });
+
+  it("keeps the set ID but drops an unusable index and total", () => {
+    expect(
+      parseInboundMedia(
+        mediaMessage({ imageSet: { id: "abc", index: 0, total: -1 } })
+      )
+    ).toEqual({
+      imageSet: { id: "abc" },
+      kind: "image",
+      providerMessageId: "img-1",
+    });
+  });
 });

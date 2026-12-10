@@ -748,10 +748,6 @@ These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on t
 
 The package also exports the TypeScript types for its options, events, and postables, such as `LineAdapterConfig`, `LineMessageData`, `LineLifecycleEvent`, and `LinePostableMessage`. [`src/index.ts`](./src/index.ts) lists them all.
 
-## License
-
-[MIT](./LICENSE)
-
 ## Run benchmarks
 
 This package includes targeted benchmarks for hot paths:
@@ -771,3 +767,7 @@ Export JSON results:
 ```bash
 bun run benchmark:json
 ```
+
+## License
+
+[MIT](./LICENSE)

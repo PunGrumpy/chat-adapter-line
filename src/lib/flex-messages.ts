@@ -5,8 +5,7 @@ import { cardChildToFallbackText } from "chat";
 
 import { renderSdkEmoji } from "./emojis.js";
 import { lastGraphemeBoundary, truncateGraphemes } from "./graphemes.js";
-import { isNonEmptyString } from "./guards.js";
-import { isRecord } from "./is-record.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 import { readContentUrl } from "./media.js";
 
 const MAX_POSTBACK_DATA_LENGTH = 300;

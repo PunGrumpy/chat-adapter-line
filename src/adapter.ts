@@ -28,6 +28,7 @@ import type {
 import { ConsoleLogger, NotImplementedError } from "chat";
 
 import { parseInboundEmojis } from "./lib/emojis.js";
+import { ExpiringMap } from "./lib/expiring-map.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
 import { isNonEmptyString, isRecord } from "./lib/guards.js";
@@ -207,6 +208,10 @@ const LOADING_ANIMATION_COOLDOWN_MS = 15_000;
 
 const LOADING_ANIMATION_CHECK_MS = 1000;
 
+const THREAD_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const MAX_CACHED_THREADS = 500;
+
 const extractStreamText = (chunk: string | StreamChunk): string => {
   if (typeof chunk === "string") {
     return chunk;
@@ -268,11 +273,14 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   private channelSecret: string;
   private channelId: string | null = null;
   private converter = new LineFormatConverter();
-  private threadCache = new Map<
-    string,
-    { info: ThreadInfo; expires: number }
-  >();
-  private loadingAnimationShownAt = new Map<string, number>();
+  private threadCache = new ExpiringMap<ThreadInfo>(
+    THREAD_CACHE_TTL_MS,
+    MAX_CACHED_THREADS
+  );
+  private loadingAnimationShownAt = new ExpiringMap<number>(
+    LOADING_ANIMATION_COOLDOWN_MS,
+    MAX_CACHED_THREADS
+  );
   private loadingAnimationsInFlight = new Map<string, Promise<void>>();
   private replyTokens = new ReplyTokenStore();
   private lifecycleHandlers = new Set<LineLifecycleHandler>();
@@ -1066,8 +1074,8 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
   async fetchThread(threadId: string): Promise<ThreadInfo> {
     const cached = this.threadCache.get(threadId);
-    if (cached && cached.expires > Date.now()) {
-      return cached.info;
+    if (cached) {
+      return cached;
     }
 
     const { sourceType, sourceId } = this.decodeThreadId(threadId);
@@ -1089,10 +1097,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       };
     }
 
-    this.threadCache.set(threadId, {
-      expires: Date.now() + 5 * 60 * 1000,
-      info: result,
-    });
+    this.threadCache.set(threadId, result);
 
     return result;
   }
@@ -1169,18 +1174,20 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return Promise.resolve();
     }
 
-    const shownAt = this.loadingAnimationShownAt.get(threadId);
-    if (shownAt && Date.now() - shownAt < LOADING_ANIMATION_COOLDOWN_MS) {
+    if (this.loadingAnimationShownAt.get(threadId) !== undefined) {
       return Promise.resolve();
     }
 
     const { sourceId } = this.decodeThreadId(threadId);
     const requestedAt = Date.now();
     this.loadingAnimationShownAt.set(threadId, requestedAt);
-    this.loadingAnimationsInFlight.set(
+    const request = this.requestLoadingAnimation(
       threadId,
-      this.requestLoadingAnimation(threadId, sourceId, requestedAt)
+      sourceId,
+      requestedAt
     );
+    this.loadingAnimationsInFlight.set(threadId, request);
+    void this.forgetLoadingAnimationWhenSettled(threadId, request);
     return Promise.resolve();
   }
 
@@ -1205,16 +1212,18 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
   }
 
-  private async settleLoadingAnimation(threadId: string): Promise<void> {
-    const pending = this.loadingAnimationsInFlight.get(threadId);
-    if (!pending) {
-      return;
-    }
-
-    await pending;
-    if (this.loadingAnimationsInFlight.get(threadId) === pending) {
+  private async forgetLoadingAnimationWhenSettled(
+    threadId: string,
+    request: Promise<void>
+  ): Promise<void> {
+    await request;
+    if (this.loadingAnimationsInFlight.get(threadId) === request) {
       this.loadingAnimationsInFlight.delete(threadId);
     }
+  }
+
+  private async settleLoadingAnimation(threadId: string): Promise<void> {
+    await this.loadingAnimationsInFlight.get(threadId);
   }
 
   renderFormatted(content: FormattedContent): string {

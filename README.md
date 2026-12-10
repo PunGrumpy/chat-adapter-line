@@ -41,10 +41,10 @@ The memory state is for development. It loses its data on restart, and its locks
 
 The factory reads credentials from environment variables by default:
 
-| Environment variable        | Required | Description                            |
-| --------------------------- | -------- | -------------------------------------- |
-| `LINE_CHANNEL_ACCESS_TOKEN` | Yes      | The access token for the LINE channel. |
-| `LINE_CHANNEL_SECRET`       | Yes      | The secret for the LINE channel.       |
+| Environment variable | Required | Description |
+| --- | --- | --- |
+| `LINE_CHANNEL_ACCESS_TOKEN` | Yes | The access token for the LINE channel. |
+| `LINE_CHANNEL_SECRET` | Yes | The secret for the LINE channel. |
 
 You can also pass them as options to the factory:
 
@@ -394,12 +394,12 @@ A rich menu switch action arrives at `bot.onAction()` like any other postback, w
 `streamCard()` posts a partial card and then edits it as the model writes. LINE cannot edit a sent message, so the first edit rejects with `NotImplementedError` after a half-built card has already gone out. Pass an `updateIntervalMs` of `Infinity` instead. `streamCard()` then skips every partial card and posts the finished one once:
 
 ```typescript
-import { defineCatalog } from "@json-render/core";
 import {
   schema,
   standardComponentDefinitions,
   streamCard,
 } from "@json-render/chat";
+import { defineCatalog } from "@json-render/core";
 import { streamText } from "ai";
 
 const catalog = defineCatalog(schema, {

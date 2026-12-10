@@ -2,7 +2,7 @@ import { ValidationError } from "@chat-adapter/shared";
 import type { messagingApi } from "@line/bot-sdk";
 
 import type { LineLocation, LineMessageEvent } from "../types.js";
-import { isRecord } from "./is-record.js";
+import { isRecord } from "./guards.js";
 
 const MAX_LOCATION_TEXT_LENGTH = 100;
 

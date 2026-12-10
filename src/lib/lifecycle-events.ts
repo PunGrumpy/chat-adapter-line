@@ -3,7 +3,7 @@ import type {
   LineLifecycleEvent,
   LineLifecycleRawEvent,
 } from "../types.js";
-import { isRecord } from "./is-record.js";
+import { isRecord } from "./guards.js";
 
 const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "follow",

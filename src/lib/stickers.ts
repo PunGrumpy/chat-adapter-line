@@ -7,7 +7,7 @@ import type {
   LineStickerResourceType,
   LineTextOptions,
 } from "../types.js";
-import { isRecord } from "./is-record.js";
+import { isRecord } from "./guards.js";
 
 /** LINE returns at most 15 keywords, chosen at random when the sticker has more. */
 export const MAX_STICKER_KEYWORDS = 15;

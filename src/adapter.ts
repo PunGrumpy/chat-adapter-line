@@ -258,16 +258,19 @@ const isInvalidReplyTokenError = (error: unknown): boolean =>
   error.status === 400 &&
   parseLineErrorMessage(error.body) === INVALID_REPLY_TOKEN_MESSAGE;
 
+// The leading integer, read the way Number.parseInt(value, 10) reads it.
+const RETRY_AFTER_SECONDS_PATTERN = /^\s*(?<seconds>[+-]?\d+)/u;
+
 const toRateLimitError = (
   error: unknown
 ): AdapterRateLimitError | undefined => {
   if (!(error instanceof HTTPFetchError) || error.status !== 429) {
     return undefined;
   }
-  const retryAfter = Number.parseInt(
-    error.headers.get("retry-after") ?? "",
-    10
-  );
+  const seconds = RETRY_AFTER_SECONDS_PATTERN.exec(
+    error.headers.get("retry-after") ?? ""
+  )?.groups?.seconds;
+  const retryAfter = seconds === undefined ? Number.NaN : Number(seconds);
   const rateLimit = new AdapterRateLimitError(
     "line",
     retryAfter >= 0 ? retryAfter : undefined
@@ -324,7 +327,7 @@ const toAdapterError = (
   return mapped;
 };
 
-const VERIFICATION_REPLY_TOKEN_PATTERN = /^(0+|f+)$/i;
+const VERIFICATION_REPLY_TOKEN_PATTERN = /^(?:0+|f+)$/iu;
 
 const isVerificationReplyToken = (token: string | undefined): boolean =>
   token !== undefined && VERIFICATION_REPLY_TOKEN_PATTERN.test(token);
@@ -1219,21 +1222,22 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     sourceId: string,
     messages: messagingApi.Message[]
   ): Promise<SendResult> {
-    let first: SendResult | undefined;
-    for (
-      let start = 0;
-      start < messages.length;
-      start += MAX_MESSAGES_PER_REQUEST
-    ) {
-      const result = await this.sendMessages(
-        threadId,
-        sourceId,
-        messages.slice(start, start + MAX_MESSAGES_PER_REQUEST)
-      );
-      first ??= result;
+    if (messages.length === 0) {
+      return {};
     }
 
-    return first ?? {};
+    const first = await this.sendMessages(
+      threadId,
+      sourceId,
+      messages.slice(0, MAX_MESSAGES_PER_REQUEST)
+    );
+    const rest = await this.sendInBatches(
+      threadId,
+      sourceId,
+      messages.slice(MAX_MESSAGES_PER_REQUEST)
+    );
+
+    return first ?? rest;
   }
 
   private pushMessages(

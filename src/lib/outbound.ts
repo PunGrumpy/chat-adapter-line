@@ -18,15 +18,15 @@ export const MAX_MESSAGES_PER_REQUEST = 5;
 export const MAX_MULTICAST_RECIPIENTS = 500;
 
 const MAX_AGGREGATION_UNITS = 1;
-const AGGREGATION_UNIT_PATTERN = /^[a-zA-Z0-9_]{1,30}$/;
+const AGGREGATION_UNIT_PATTERN = /^[a-zA-Z0-9_]{1,30}$/u;
 
-const LINE_USER_ID_PATTERN = /^U[0-9a-f]{32}$/;
+const LINE_USER_ID_PATTERN = /^U[0-9a-f]{32}$/u;
 
 export const isLineUserId = (value: unknown): value is string =>
   typeof value === "string" && LINE_USER_ID_PATTERN.test(value);
 
 const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 const readTextOptions = (message: Record<string, unknown>): LineTextOptions => {
   const options: LineTextOptions = {};

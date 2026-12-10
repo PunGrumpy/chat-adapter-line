@@ -11,7 +11,11 @@ import { isNonEmptyString, isNonNegativeInteger, isRecord } from "./guards.js";
 /** LINE stands one native emoji in for a single `$` in the text it sends. */
 export const EMOJI_PLACEHOLDER = "$";
 
-const SDK_EMOJI_PLACEHOLDER_PATTERN = /\{\{emoji:[a-z0-9_]+\}\}/i;
+// Mirrors the SDK's /\{\{emoji:([a-z0-9_]+)\}\}/gi without an i flag, because
+// with the u flag i also folds the Kelvin sign and long s into [a-z], which
+// the SDK's pattern does not match.
+const SDK_EMOJI_PLACEHOLDER_PATTERN =
+  /\{\{[Ee][Mm][Oo][Jj][Ii]:[\dA-Z_a-z]+\}\}/u;
 
 export const hasSdkEmojiPlaceholder = (text: string): boolean =>
   SDK_EMOJI_PLACEHOLDER_PATTERN.test(text);

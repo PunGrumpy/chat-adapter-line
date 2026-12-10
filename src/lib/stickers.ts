@@ -12,7 +12,7 @@ import { isNonEmptyString, isRecord } from "./guards.js";
 /** LINE returns at most 15 keywords, chosen at random when the sticker has more. */
 export const MAX_STICKER_KEYWORDS = 15;
 
-const STICKER_ID_PATTERN = /^\d+$/;
+const STICKER_ID_PATTERN = /^\d+$/u;
 
 const SENDABLE_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   "STATIC",

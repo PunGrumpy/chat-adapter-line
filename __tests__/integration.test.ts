@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { ValidationError } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { Chat } from "chat";
-import type { Thread } from "chat";
+import type { Message, Thread } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createLineAdapter } from "../src/index.js";
@@ -93,6 +93,7 @@ const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
 const FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES = { major: 4, minor: 37 };
 const FIRST_CHAT_VERSION_WITH_READ_RECEIPTS = { major: 4, minor: 38 };
 const FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP = { major: 4, minor: 27 };
+const FIRST_CHAT_VERSION_WITH_REPLIES = { major: 4, minor: 38 };
 
 const chatKeepsThreadHistory = (): boolean =>
   installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_HISTORY);
@@ -116,6 +117,7 @@ const makeGroupTextEvent = (
       id: `msg-${number}`,
       markAsReadToken,
       mention,
+      quoteToken: `quote-${number}`,
       text,
       type: "text",
     },
@@ -282,6 +284,26 @@ const markAsRead = async (
 ): Promise<void> => {
   const readable: ThreadWithReadReceipts = thread;
   await readable.markAsRead?.(messageId);
+};
+
+/**
+ * `chat` 4.17.0 has no `Thread.reply`, so the method is declared here and
+ * joined to whichever `Thread` the installed `chat` exports.
+ */
+type ThreadWithReplies = Thread & {
+  reply?: (
+    target: Message,
+    message: string | AsyncIterable<string>
+  ) => Promise<unknown>;
+};
+
+const reply = async (
+  thread: Thread,
+  target: Message,
+  message: string | AsyncIterable<string>
+): Promise<void> => {
+  const replying: ThreadWithReplies = thread;
+  await replying.reply?.(target, message);
 };
 
 /**
@@ -773,6 +795,82 @@ describe("LINE adapter inside a real Chat", () => {
         "memberJoined:active:true",
         "join:standby:false",
       ]);
+    });
+  });
+
+  describe("thread.reply", () => {
+    const repliesRun = installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_REPLIES);
+
+    it.runIf(repliesRun)(
+      "quotes the message it answers with that event's reply token",
+      async () => {
+        bot.onNewMention(async (thread, message) => {
+          await reply(thread, message, "got it");
+        });
+        const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+        await postWebhook([event]);
+
+        expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [
+            {
+              quoteToken: event.message.quoteToken,
+              text: "got it",
+              type: "text",
+            },
+          ],
+          replyToken: event.replyToken,
+        });
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    it.runIf(repliesRun)("quotes a streamed reply", async () => {
+      bot.onNewMention(async (thread, message) => {
+        await reply(thread, message, streamOf("a", "b"));
+      });
+      const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+      await postWebhook([event]);
+
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [
+          { quoteToken: event.message.quoteToken, text: "ab", type: "text" },
+        ],
+        replyToken: event.replyToken,
+      });
+    });
+
+    it("quotes from another instance that shares the state adapter", async () => {
+      const state = createMemoryState();
+      bot = createBot({ state });
+      const received: { messageId: string; threadId: string }[] = [];
+      bot.onNewMention((thread, message) => {
+        received.push({ messageId: message.id, threadId: thread.id });
+      });
+      const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+      await postWebhook([event]);
+      const [target] = received;
+      if (!target) {
+        throw new Error("The mention never reached the handler");
+      }
+
+      const other = createBot({ state });
+      await other.initialize();
+      await other
+        .getAdapter("line")
+        .reply(target.threadId, target.messageId, "from another instance");
+
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [
+          {
+            quoteToken: event.message.quoteToken,
+            text: "from another instance",
+            type: "text",
+          },
+        ],
+        to: GROUP_ID,
+      });
     });
   });
 

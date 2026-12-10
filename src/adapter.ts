@@ -343,6 +343,28 @@ const THREAD_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const MAX_CACHED_THREADS = 500;
 
+// LINE quote tokens never expire; this matches how long the Chat SDK keeps
+// thread history by default, so a message still in history can be quoted.
+const QUOTE_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const quoteTokenKey = (threadId: string, messageId: string): string =>
+  `line:quote-token:${threadId}:${messageId}`;
+
+const quoteFirst = (
+  messages: messagingApi.Message[],
+  quoteToken: string
+): messagingApi.Message[] => {
+  const [first, ...rest] = messages;
+  const canQuote =
+    first?.type === "text" ||
+    first?.type === "textV2" ||
+    first?.type === "sticker";
+  if (!canQuote || first.quoteToken !== undefined) {
+    return messages;
+  }
+  return [{ ...first, quoteToken }, ...rest];
+};
+
 const extractStreamText = (chunk: string | StreamChunk): string => {
   if (typeof chunk === "string") {
     return chunk;
@@ -626,8 +648,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         if (event.type === "postback") {
           this.processPostbackEvent(event, threadId, options);
         } else {
-          const factory = (): Promise<Message<LineEvent>> =>
-            Promise.resolve(this.parseMessage(event));
+          const factory = async (): Promise<Message<LineEvent>> => {
+            const message = this.parseMessage(event);
+            await this.rememberQuoteToken(message);
+            return message;
+          };
 
           this.chat?.processMessage(this, threadId, factory, options);
         }
@@ -804,6 +829,49 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     );
   }
 
+  private async rememberQuoteToken(message: LineMessage): Promise<void> {
+    if (!(this.chat && message.quoteToken)) {
+      return;
+    }
+    try {
+      await this.chat
+        .getState()
+        .set(
+          quoteTokenKey(message.threadId, message.id),
+          message.quoteToken,
+          QUOTE_TOKEN_TTL_MS
+        );
+    } catch (error) {
+      this.logger.warn("Failed to store a quote token", {
+        error,
+        messageId: message.id,
+        threadId: message.threadId,
+      });
+    }
+  }
+
+  private async findQuoteToken(
+    threadId: string,
+    messageId: string
+  ): Promise<string | undefined> {
+    if (!this.chat) {
+      return undefined;
+    }
+    try {
+      const token = await this.chat
+        .getState()
+        .get<string>(quoteTokenKey(threadId, messageId));
+      return isNonEmptyString(token) ? token : undefined;
+    } catch (error) {
+      this.logger.warn("Failed to read a quote token", {
+        error,
+        messageId,
+        threadId,
+      });
+      return undefined;
+    }
+  }
+
   parseMessage(raw: LineMessageEvent): LineMessage {
     const sourceId = sourceIdFrom(raw.source);
 
@@ -959,9 +1027,38 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     return readableToBuffer(body, this.maxMediaBytes, tooLarge);
   }
 
-  async postMessage(
+  postMessage(
     threadId: string,
     message: LinePostableMessage
+  ): Promise<RawMessage<LineEvent>> {
+    return this.send(threadId, message);
+  }
+
+  /**
+   * Sends `message` as a native LINE quote of `messageId` when LINE allows it:
+   * the target is an inbound text, image, video, or sticker message the
+   * adapter has seen, and `message` renders to text or a sticker. Anything
+   * else goes out unquoted.
+   */
+  async reply(
+    threadId: string,
+    messageId: string,
+    message: LinePostableMessage
+  ): Promise<RawMessage<LineEvent>> {
+    const quoteToken = await this.findQuoteToken(threadId, messageId);
+    if (quoteToken === undefined) {
+      this.logger.debug("No quote token for this message; sending unquoted", {
+        messageId,
+        threadId,
+      });
+    }
+    return this.send(threadId, message, quoteToken);
+  }
+
+  private async send(
+    threadId: string,
+    message: LinePostableMessage,
+    quoteToken?: string
   ): Promise<RawMessage<LineEvent>> {
     const { sourceId, sourceType } = this.decodeThreadId(threadId);
 
@@ -973,7 +1070,15 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       });
     }
 
-    const lineMessages = toLineMessages(message, this.converter);
+    const converted = toLineMessages(message, this.converter);
+    const lineMessages =
+      quoteToken === undefined ? converted : quoteFirst(converted, quoteToken);
+    if (quoteToken !== undefined && lineMessages === converted) {
+      this.logger.debug(
+        "Not using the stored quote token: LINE cannot quote this message type, or it carries its own",
+        { threadId, type: converted[0]?.type }
+      );
+    }
 
     if (sourceType === "user" && lineMessages.some(hasMentionSubstitution)) {
       throw new ValidationError(

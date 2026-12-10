@@ -12,6 +12,7 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "@chat-adapter/shared";
+import { createMemoryState } from "@chat-adapter/state-memory";
 import { LineBotClient } from "@line/bot-sdk";
 import { deriveChannelId, NotImplementedError, parseMarkdown } from "chat";
 import type { Attachment } from "chat";
@@ -3856,6 +3857,195 @@ describe("LineAdapter", () => {
       await expect(
         adapter.multicastMessages([USER_A], "Hi")
       ).rejects.toBeInstanceOf(AdapterRateLimitError);
+    });
+  });
+
+  describe("reply", () => {
+    const threadId = "line:bot-123:user:u-123";
+    let state: ReturnType<typeof createMemoryState>;
+    let processMessage: Mock;
+    let logger: { debug: Mock; error: Mock; info: Mock; warn: Mock };
+
+    // Delivers a message event and runs the factory the way the Chat SDK
+    // does, so its quote token is stored as in production.
+    const deliver = async (
+      overrides: Partial<LineMessageEvent> = {}
+    ): Promise<LineMessage> => {
+      await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events: [makeEvent(overrides)] })
+      );
+      const factory = processMessage.mock.calls.at(
+        -1
+      )?.[2] as () => Promise<LineMessage>;
+      return factory();
+    };
+
+    const repliedMessages = (): unknown[] => {
+      const [[{ messages }]] = mocks.replyMessage.mock.calls;
+      return messages;
+    };
+
+    beforeEach(async () => {
+      state = createMemoryState();
+      await state.connect();
+      processMessage = vi.fn();
+      logger = { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+      await adapter.initialize({
+        getLogger: vi.fn(() => logger),
+        getState: () => state,
+        processAction: vi.fn(),
+        processMessage,
+      } as never);
+      mocks.replyMessage.mockResolvedValue({
+        sentMessages: [{ id: "replied-1" }],
+      });
+      mocks.pushMessage.mockResolvedValue({
+        sentMessages: [{ id: "pushed-1" }],
+      });
+    });
+
+    it("quotes the target message through the Reply API", async () => {
+      const message = await deliver();
+
+      const result = await adapter.reply(threadId, message.id, "hi");
+
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ quoteToken: "qt-1", text: "hi", type: "text" }],
+        replyToken: "reply-1",
+      });
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+      expect(result.id).toBe("replied-1");
+    });
+
+    it("quotes a markdown reply", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, { markdown: "**hi**" });
+
+      expect(repliedMessages()).toEqual([
+        { quoteToken: "qt-1", text: "hi", type: "text" },
+      ]);
+    });
+
+    it("quotes only the first part of a reply split for length", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, "a".repeat(6000));
+
+      expect(repliedMessages()).toEqual([
+        { quoteToken: "qt-1", text: "a".repeat(5000), type: "text" },
+        { text: "a".repeat(1000), type: "text" },
+      ]);
+    });
+
+    it("quotes a sticker reply", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, {
+        sticker: { packageId: "446", stickerId: "1988" },
+      });
+
+      expect(repliedMessages()).toEqual([
+        {
+          packageId: "446",
+          quoteToken: "qt-1",
+          stickerId: "1988",
+          type: "sticker",
+        },
+      ]);
+    });
+
+    it.each([
+      ["a card", { card: { children: [], title: "Card", type: "card" } }],
+      [
+        "an image",
+        {
+          image: {
+            originalContentUrl: "https://example.com/original.jpg",
+            previewImageUrl: "https://example.com/preview.jpg",
+          },
+        },
+      ],
+    ])(
+      "sends %s unquoted, since LINE cannot quote it",
+      async (_label, postable) => {
+        const message = await deliver();
+
+        await adapter.reply(threadId, message.id, postable as never);
+
+        const [sent] = repliedMessages();
+        expect(sent).toBeDefined();
+        expect(sent).not.toHaveProperty("quoteToken");
+      }
+    );
+
+    it("keeps an explicit quote token over the stored one", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, {
+        quoteToken: "explicit",
+        text: "hi",
+      });
+
+      expect(repliedMessages()).toEqual([
+        { quoteToken: "explicit", text: "hi", type: "text" },
+      ]);
+    });
+
+    it("sends unquoted when the message ID is unknown", async () => {
+      await deliver();
+
+      await adapter.reply(threadId, "evt-unknown", "hi");
+
+      expect(repliedMessages()).toEqual([{ text: "hi", type: "text" }]);
+    });
+
+    it("does not use a quote token in a chat other than its own", async () => {
+      const message = await deliver();
+
+      await adapter.reply("line:bot-123:group:g-1", message.id, "hi");
+
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "hi", type: "text" }],
+        to: "g-1",
+      });
+    });
+
+    it("sends unquoted when the state adapter cannot be read", async () => {
+      const message = await deliver();
+      vi.spyOn(state, "get").mockRejectedValue(new Error("state down"));
+
+      await expect(
+        adapter.reply(threadId, message.id, "hi")
+      ).resolves.toMatchObject({ id: "replied-1" });
+
+      expect(repliedMessages()).toEqual([{ text: "hi", type: "text" }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Failed to read a quote token",
+        expect.objectContaining({ messageId: message.id, threadId })
+      );
+    });
+
+    it("still hands the message on when the quote token cannot be stored", async () => {
+      vi.spyOn(state, "set").mockRejectedValue(new Error("state down"));
+
+      await expect(deliver()).resolves.toMatchObject({
+        id: "evt-1",
+        quoteToken: "qt-1",
+        text: "hello",
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Failed to store a quote token",
+        expect.objectContaining({ messageId: "evt-1", threadId })
+      );
+    });
+
+    it("writes nothing to state for a message without a quote token", async () => {
+      const set = vi.spyOn(state, "set");
+
+      await deliver({ message: { id: "msg-1", text: "hello", type: "text" } });
+
+      expect(set).not.toHaveBeenCalled();
     });
   });
 

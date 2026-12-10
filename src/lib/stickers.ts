@@ -7,7 +7,7 @@ import type {
   LineStickerResourceType,
   LineTextOptions,
 } from "../types.js";
-import { isRecord } from "./guards.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 
 /** LINE returns at most 15 keywords, chosen at random when the sticker has more. */
 export const MAX_STICKER_KEYWORDS = 15;
@@ -69,12 +69,7 @@ export const parseInboundSticker = (
 
   const { packageId, stickerId } = message;
 
-  if (
-    typeof packageId !== "string" ||
-    packageId === "" ||
-    typeof stickerId !== "string" ||
-    stickerId === ""
-  ) {
+  if (!isNonEmptyString(packageId) || !isNonEmptyString(stickerId)) {
     return undefined;
   }
 
@@ -90,7 +85,7 @@ export const parseInboundSticker = (
     sticker.keywords = keywords;
   }
 
-  if (typeof message.text === "string" && message.text !== "") {
+  if (isNonEmptyString(message.text)) {
     sticker.text = message.text;
   }
 

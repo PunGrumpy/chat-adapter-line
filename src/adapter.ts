@@ -400,7 +400,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       if (event.deliveryContext?.isRedelivery) {
         continue;
       }
-      if (VERIFICATION_REPLY_TOKEN_PATTERN.test(event.replyToken)) {
+      if (isVerificationReplyToken(event.replyToken)) {
         continue;
       }
 
@@ -607,11 +607,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       typeof raw.message.quoteToken === "string"
         ? raw.message.quoteToken
         : undefined;
-    const quotedMessageId =
-      typeof raw.message.quotedMessageId === "string" &&
-      raw.message.quotedMessageId !== ""
-        ? raw.message.quotedMessageId
-        : undefined;
+    const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
+      ? raw.message.quotedMessageId
+      : undefined;
     const sticker = parseInboundSticker(raw.message);
     const location = parseInboundLocation(raw.message);
     const media = parseInboundMedia(raw.message);

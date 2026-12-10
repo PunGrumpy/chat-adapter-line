@@ -2,7 +2,7 @@ import { ValidationError } from "@chat-adapter/shared";
 import type { messagingApi } from "@line/bot-sdk";
 
 import type { LineLocation, LineMessageEvent } from "../types.js";
-import { isRecord } from "./guards.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 
 const MAX_LOCATION_TEXT_LENGTH = 100;
 
@@ -41,11 +41,11 @@ export const parseInboundLocation = (
 
   const location: LineLocation = { latitude, longitude };
 
-  if (typeof message.title === "string" && message.title !== "") {
+  if (isNonEmptyString(message.title)) {
     location.title = message.title;
   }
 
-  if (typeof message.address === "string" && message.address !== "") {
+  if (isNonEmptyString(message.address)) {
     location.address = message.address;
   }
 

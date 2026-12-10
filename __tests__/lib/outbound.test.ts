@@ -117,7 +117,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toThrow(/Unicode emoji/);
+    ).toThrow(/Unicode emoji/u);
     expect(() =>
       toLineMessages(
         {
@@ -475,7 +475,7 @@ describe(toLineMessages, () => {
 
     expect(() =>
       toLineMessages({ audio: { duration: 1, originalContentUrl } }, converter)
-    ).toThrow(/2000 characters/);
+    ).toThrow(/2000 characters/u);
   });
 
   it("rejects audio that is not an object", () => {
@@ -511,7 +511,7 @@ describe(toLineMessages, () => {
         } as never,
         converter
       )
-    ).toThrow(/cannot encode mentions/);
+    ).toThrow(/cannot encode mentions/u);
   });
 
   it("throws when there is no content", () => {
@@ -530,7 +530,7 @@ describe(toLineMessages, () => {
 
     expect(messages).toHaveLength(3);
     expect(texts).toHaveLength(3);
-    expect(texts.every((text) => text.length <= MAX_TEXT_LENGTH)).toBe(true);
+    expect(texts.every((text) => text.length <= MAX_TEXT_LENGTH)).toBeTruthy();
     expect(texts.join(" ").split(" ")).toStrictEqual(words);
   });
 
@@ -577,7 +577,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toThrow(/at most 5000 characters/);
+    ).toThrow(/at most 5000 characters/u);
   });
 
   it("still rejects long text that carries LINE emoji", () => {
@@ -591,7 +591,7 @@ describe(toLineMessages, () => {
         },
         converter
       )
-    ).toThrow(/at most 5000 characters/);
+    ).toThrow(/at most 5000 characters/u);
   });
 
   it.each([
@@ -655,7 +655,7 @@ describe(toBatchLineMessages, () => {
         { mentions: [{ index: 0, length: 2, userId: "U-a" }], text: "@A" },
         converter
       )
-    ).toThrow(/not broadcast or multicast/);
+    ).toThrow(/not broadcast or multicast/u);
   });
 });
 

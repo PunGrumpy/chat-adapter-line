@@ -220,7 +220,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       `Bearer ${CHANNEL_ACCESS_TOKEN}`
     );
     expect(requests[0]?.headers.get("content-type")).toMatch(
-      /^application\/json/
+      /^application\/json/u
     );
     expect(result.id).toBe("pushed-1");
   });
@@ -301,7 +301,9 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
     expect(rejection).toBeInstanceOf(AdapterRateLimitError);
     const rateLimit = rejection as AdapterRateLimitError;
-    expect(rateLimit.message).toMatch(/You have reached your monthly limit\.$/);
+    expect(rateLimit.message).toMatch(
+      /You have reached your monthly limit\.$/u
+    );
     expect(rateLimit.retryAfter).toBeUndefined();
     expect(rateLimit.cause).toBeInstanceOf(HTTPFetchError);
     expect((rateLimit.cause as HTTPFetchError).status).toBe(429);
@@ -364,7 +366,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(rejection).toBeInstanceOf(errorClass);
       const mapped = rejection as AdapterError;
       expect(mapped).toMatchObject({ adapter: "line", code });
-      expect(mapped.message.endsWith(`: ${reason}`)).toBe(true);
+      expect(mapped.message.endsWith(`: ${reason}`)).toBeTruthy();
       expect(mapped.cause).toBeInstanceOf(HTTPFetchError);
       expect((mapped.cause as HTTPFetchError).status).toBe(status);
     }
@@ -601,7 +603,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(rejection).toBeInstanceOf(ValidationError);
       expect(
         (rejection as ValidationError).message.endsWith(`: ${reason}`)
-      ).toBe(true);
+      ).toBeTruthy();
     });
   });
 
@@ -678,7 +680,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
         .catch((error: unknown) => error);
 
       expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
-      expect(body.closed()).toBe(true);
+      expect(body.closed()).toBeTruthy();
     });
 
     it("rejects content LINE declares above 200 MB without reading it", async () => {

@@ -464,7 +464,7 @@ describe("Flex Messages Utility", () => {
       }
 
       const components = bubble.body?.contents ?? [];
-      expect(components.some((c) => c.type === "separator")).toBe(true);
+      expect(components.some((c) => c.type === "separator")).toBeTruthy();
       expect(components).toContainEqual(
         expect.objectContaining({
           type: "image",
@@ -1164,7 +1164,7 @@ describe("Flex Messages Utility", () => {
     it("rejects an altText longer than LINE's 1500 characters", () => {
       expect(() =>
         buildNativeFlexMessage({ altText: "a".repeat(1501), contents: bubble })
-      ).toThrow(/at most 1500/);
+      ).toThrow(/at most 1500/u);
       expect(() =>
         buildNativeFlexMessage({ altText: "a".repeat(1500), contents: bubble })
       ).not.toThrow();

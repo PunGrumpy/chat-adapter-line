@@ -72,8 +72,8 @@ describe(splitText, () => {
 
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
-    expect(parts.every((part) => part.length <= 10)).toBe(true);
-    expect(parts.some((part) => LEADING_MARK.test(part))).toBe(false);
+    expect(parts.every((part) => part.length <= 10)).toBeTruthy();
+    expect(parts.some((part) => LEADING_MARK.test(part))).toBeFalsy();
   });
 
   it("never splits a joined emoji sequence", () => {
@@ -103,7 +103,7 @@ describe(splitText, () => {
 
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
-    expect(parts.every((part) => part.length <= 5)).toBe(true);
+    expect(parts.every((part) => part.length <= 5)).toBeTruthy();
   });
 
   it("splits Thai text without spaces inside every letter cluster", () => {
@@ -112,8 +112,8 @@ describe(splitText, () => {
 
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
-    expect(parts.every((part) => part.length <= 50)).toBe(true);
-    expect(parts.some((part) => LEADING_MARK.test(part))).toBe(false);
+    expect(parts.every((part) => part.length <= 50)).toBeTruthy();
+    expect(parts.some((part) => LEADING_MARK.test(part))).toBeFalsy();
   });
 
   it("keeps every part within the limit and loses only separators", () => {

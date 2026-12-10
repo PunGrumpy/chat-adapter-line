@@ -568,7 +568,7 @@ describe("LINE adapter inside a real Chat", () => {
     );
     expect(replyToken).toBe(event.replyToken);
     expect(texts).toHaveLength(3);
-    expect(texts.every((text: string) => text.length <= 5000)).toBe(true);
+    expect(texts.every((text: string) => text.length <= 5000)).toBeTruthy();
     expect(texts.join(" ")).toBe(words.join(" "));
     expect(mocks.pushMessage).not.toHaveBeenCalled();
   });

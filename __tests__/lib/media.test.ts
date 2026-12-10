@@ -124,7 +124,7 @@ describe(buildMediaMessage, () => {
       },
     ],
   ])("rejects a %s longer than 2000 characters", (_label, media) => {
-    expect(() => buildMediaMessage(media, "video")).toThrow(/2000 characters/);
+    expect(() => buildMediaMessage(media, "video")).toThrow(/2000 characters/u);
   });
 
   it("percent-encodes URLs with Thai text and spaces", () => {
@@ -159,13 +159,13 @@ describe(buildMediaMessage, () => {
         { originalContentUrl: LONG_ONCE_ENCODED_URL, previewImageUrl: PREVIEW },
         "image"
       )
-    ).toThrow(/2000 characters/);
+    ).toThrow(/2000 characters/u);
   });
 
   it("names the failing field for the type it was given", () => {
     expect(() =>
       buildMediaMessage({ previewImageUrl: PREVIEW }, "video")
-    ).toThrow(/video\.originalContentUrl/);
+    ).toThrow(/video\.originalContentUrl/u);
   });
 });
 

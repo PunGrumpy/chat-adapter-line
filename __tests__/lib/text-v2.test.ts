@@ -141,7 +141,7 @@ describe(buildTextMessage, () => {
     }));
 
     expect(() => buildTextMessage(text, { mentions })).toThrow(
-      /at most 20 mentions/
+      /at most 20 mentions/u
     );
   });
 
@@ -153,7 +153,7 @@ describe(buildTextMessage, () => {
           { index: 2, length: 4, userId: "U-b" },
         ],
       })
-    ).toThrow(/overlap/);
+    ).toThrow(/overlap/u);
   });
 
   it("allows adjacent mentions", () => {
@@ -246,7 +246,7 @@ describe(buildTextMessage, () => {
         emojis: [{ emojiId: "001", index: 5, productId: PRODUCT_ID }],
         mentions: [{ index: 0, length: 6, userId: "U1" }],
       })
-    ).toThrow(/must line up with a "\$"/);
+    ).toThrow(/must line up with a "\$"/u);
   });
 
   it("rejects two emoji at the same index", () => {
@@ -257,7 +257,7 @@ describe(buildTextMessage, () => {
           { emojiId: "002", index: 6, productId: PRODUCT_ID },
         ],
       })
-    ).toThrow(/overlap/);
+    ).toThrow(/overlap/u);
   });
 
   it("rejects a mention covering the $ an emoji claims", () => {
@@ -266,7 +266,7 @@ describe(buildTextMessage, () => {
         emojis: [{ emojiId: "001", index: 0, productId: PRODUCT_ID }],
         mentions: [{ index: 0, length: 7, userId: "U1" }],
       })
-    ).toThrow(/overlap/);
+    ).toThrow(/overlap/u);
   });
 
   it("rejects more than 20 emoji in one message", () => {
@@ -278,7 +278,7 @@ describe(buildTextMessage, () => {
           productId: PRODUCT_ID,
         })),
       })
-    ).toThrow(/at most 20 emoji/);
+    ).toThrow(/at most 20 emoji/u);
   });
 
   it("accepts 20 mentions and 20 emoji in the same message", () => {
@@ -314,7 +314,7 @@ describe(buildTextMessage, () => {
 
   it("rejects a plain text one character over the LINE limit", () => {
     expect(() => buildTextMessage("a".repeat(MAX_TEXT_LENGTH + 1))).toThrow(
-      /at most 5000 characters/
+      /at most 5000 characters/u
     );
   });
 
@@ -327,7 +327,7 @@ describe(buildTextMessage, () => {
           { emojiId: "001", index: text.length - 1, productId: PRODUCT_ID },
         ],
       })
-    ).toThrow(/at most 5000 characters in a text message, got 5001/);
+    ).toThrow(/at most 5000 characters in a text message, got 5001/u);
   });
 
   it("accepts a textV2 that lands exactly on the limit after encoding", () => {
@@ -351,7 +351,7 @@ describe(buildTextMessage, () => {
           { emojiId: "001", index: text.length - 1, productId: PRODUCT_ID },
         ],
       })
-    ).toThrow(/at most 5000 characters/);
+    ).toThrow(/at most 5000 characters/u);
   });
 });
 

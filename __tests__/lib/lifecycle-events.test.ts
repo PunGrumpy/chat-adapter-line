@@ -27,11 +27,11 @@ describe(isLifecycleEvent, () => {
     "memberJoined",
     "memberLeft",
   ])("accepts a %s event", (type) => {
-    expect(isLifecycleEvent(rawEvent({ type } as never))).toBe(true);
+    expect(isLifecycleEvent(rawEvent({ type } as never))).toBeTruthy();
   });
 
   it("accepts an event with no reply token", () => {
-    expect(isLifecycleEvent(rawEvent({ type: "unfollow" }))).toBe(true);
+    expect(isLifecycleEvent(rawEvent({ type: "unfollow" }))).toBeTruthy();
   });
 
   it.each([
@@ -44,7 +44,7 @@ describe(isLifecycleEvent, () => {
     ["a missing timestamp", { timestamp: undefined }],
     ["a missing webhookEventId", { webhookEventId: undefined }],
   ])("rejects %s", (_label, overrides) => {
-    expect(isLifecycleEvent(rawEvent(overrides as never))).toBe(false);
+    expect(isLifecycleEvent(rawEvent(overrides as never))).toBeFalsy();
   });
 
   it.each([
@@ -52,7 +52,7 @@ describe(isLifecycleEvent, () => {
     ["a string", "follow"],
     ["undefined", undefined],
   ])("rejects %s", (_label, value) => {
-    expect(isLifecycleEvent(value)).toBe(false);
+    expect(isLifecycleEvent(value)).toBeFalsy();
   });
 });
 
@@ -95,7 +95,7 @@ describe(toLifecycleEvent, () => {
         threadId,
         "u-123"
       ).isRedelivery
-    ).toBe(true);
+    ).toBeTruthy();
   });
 
   it("preserves standby mode", () => {
@@ -159,7 +159,7 @@ describe(toLifecycleEvent, () => {
         threadId,
         "u-123"
       ).isUnblocked
-    ).toBe(true);
+    ).toBeTruthy();
   });
 
   it("leaves isUnblocked off when LINE omits it", () => {

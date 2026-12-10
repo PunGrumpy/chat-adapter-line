@@ -75,25 +75,25 @@ describe(decodeThreadId, () => {
 
   it("throws when only prefix is present", () => {
     expect(() => decodeThreadId("line:")).toThrow(
-      /Invalid LINE thread ID format/
+      /Invalid LINE thread ID format/u
     );
   });
 
   it("throws when channelId is present but rest is incomplete", () => {
     expect(() => decodeThreadId("line:ch-123")).toThrow(
-      /Invalid LINE thread ID format/
+      /Invalid LINE thread ID format/u
     );
   });
 
   it("throws when sourceType is missing", () => {
     expect(() => decodeThreadId("line:ch-123:user")).toThrow(
-      /Missing sourceType and sourceId/
+      /Missing sourceType and sourceId/u
     );
   });
 
   it("throws on invalid sourceType", () => {
     expect(() => decodeThreadId("line:ch-123:unknown:u-abc")).toThrow(
-      /Invalid source type in thread ID/
+      /Invalid source type in thread ID/u
     );
   });
 
@@ -106,7 +106,7 @@ describe(decodeThreadId, () => {
     (threadId) => {
       expect(() => decodeThreadId(threadId)).toThrow(ValidationError);
       expect(() => decodeThreadId(threadId)).toThrow(
-        /Invalid LINE thread ID format/
+        /Invalid LINE thread ID format/u
       );
     }
   );
@@ -128,27 +128,27 @@ describe(decodeThreadId, () => {
 
 describe(isDM, () => {
   it("returns true for user thread ID", () => {
-    expect(isDM("line:ch-123:user:u-abc")).toBe(true);
+    expect(isDM("line:ch-123:user:u-abc")).toBeTruthy();
   });
 
   it("returns false for group thread ID", () => {
-    expect(isDM("line:ch-123:group:g-xyz")).toBe(false);
+    expect(isDM("line:ch-123:group:g-xyz")).toBeFalsy();
   });
 
   it("returns false for room thread ID", () => {
-    expect(isDM("line:ch-123:room:r-111")).toBe(false);
+    expect(isDM("line:ch-123:room:r-111")).toBeFalsy();
   });
 
   it("returns false for malformed thread ID", () => {
-    expect(isDM("not-a-thread-id")).toBe(false);
+    expect(isDM("not-a-thread-id")).toBeFalsy();
   });
 
   it("returns false for empty string", () => {
-    expect(isDM("")).toBe(false);
+    expect(isDM("")).toBeFalsy();
   });
 
   it("returns false for a user thread ID with an empty source ID", () => {
-    expect(isDM("line:ch-123:user:")).toBe(false);
+    expect(isDM("line:ch-123:user:")).toBeFalsy();
   });
 });
 

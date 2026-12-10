@@ -579,7 +579,7 @@ describe(LineAdapter, () => {
 
     it("throws on a malformed thread ID", () => {
       expect(() => adapter.channelIdFromThreadId("slack:C1:T1")).toThrow(
-        /Invalid LINE thread ID/
+        /Invalid LINE thread ID/u
       );
     });
 
@@ -1215,7 +1215,7 @@ describe(LineAdapter, () => {
       );
 
       expect(handler).toHaveBeenCalledOnce();
-      expect(handler.mock.calls[0][0].isRedelivery).toBe(true);
+      expect(handler.mock.calls[0][0].isRedelivery).toBeTruthy();
     });
 
     it("delivers a standby-mode event with the mode set", async () => {
@@ -1409,9 +1409,9 @@ describe(LineAdapter, () => {
       await deliverWith({ waitUntil }, makeLifecycleEvent());
       const [[task]] = waitUntil.mock.calls;
 
-      expect(finished).toBe(false);
+      expect(finished).toBeFalsy();
       await task;
-      expect(finished).toBe(true);
+      expect(finished).toBeTruthy();
     });
 
     it("gives waitUntil a task that resolves even when the handler rejects", async () => {
@@ -2108,7 +2108,7 @@ describe(LineAdapter, () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect(rejection).toMatchObject(tooLarge);
-      expect(body.destroyed).toBe(true);
+      expect(body.destroyed).toBeTruthy();
     });
 
     it("stops reading once the content passes the limit", async () => {
@@ -2124,7 +2124,7 @@ describe(LineAdapter, () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect(rejection).toMatchObject(tooLarge);
-      expect(body.destroyed).toBe(true);
+      expect(body.destroyed).toBeTruthy();
     });
 
     it("returns content exactly at the limit", async () => {
@@ -2180,7 +2180,7 @@ describe(LineAdapter, () => {
       );
 
       expect(rejection).toMatchObject({ code: "CONTENT_NOT_READY" });
-      expect(body.readableEnded).toBe(true);
+      expect(body.readableEnded).toBeTruthy();
     });
 
     it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
@@ -2757,7 +2757,9 @@ describe(LineAdapter, () => {
           cause: failure,
           code,
         });
-        expect((rejection as Error).message.endsWith(`: ${reason}`)).toBe(true);
+        expect(
+          (rejection as Error).message.endsWith(`: ${reason}`)
+        ).toBeTruthy();
       }
     );
 
@@ -3218,7 +3220,7 @@ describe(LineAdapter, () => {
       const result = await adapter.fetchThread("line:bot-123:user:u-123");
 
       expect(mocks.getProfile).toHaveBeenCalledExactlyOnceWith("u-123");
-      expect(result.isDM).toBe(true);
+      expect(result.isDM).toBeTruthy();
       expect(result.metadata).toStrictEqual({ displayName: "John Doe" });
     });
 
@@ -3227,7 +3229,7 @@ describe(LineAdapter, () => {
 
       const result = await adapter.fetchThread("line:bot-123:user:u-123");
 
-      expect(result.isDM).toBe(true);
+      expect(result.isDM).toBeTruthy();
       expect(result.metadata).toStrictEqual({});
     });
 
@@ -3240,7 +3242,7 @@ describe(LineAdapter, () => {
       const result = await adapter.fetchThread("line:bot-123:group:g-123");
 
       expect(mocks.getGroupSummary).toHaveBeenCalledExactlyOnceWith("g-123");
-      expect(result.isDM).toBe(false);
+      expect(result.isDM).toBeFalsy();
       expect(result.channelName).toBe("My Group");
       expect(result.metadata).toStrictEqual({ groupName: "My Group" });
     });
@@ -3252,7 +3254,7 @@ describe(LineAdapter, () => {
 
       const result = await adapter.fetchThread("line:bot-123:user:u-404");
 
-      expect(result.isDM).toBe(true);
+      expect(result.isDM).toBeTruthy();
       expect(result.metadata).toStrictEqual({});
     });
 
@@ -3261,7 +3263,7 @@ describe(LineAdapter, () => {
 
       const result = await adapter.fetchThread("line:bot-123:group:g-123");
 
-      expect(result.isDM).toBe(false);
+      expect(result.isDM).toBeFalsy();
       expect(result.channelName).toBeUndefined();
     });
 
@@ -3292,7 +3294,7 @@ describe(LineAdapter, () => {
     it("handles room thread without API call", async () => {
       const result = await adapter.fetchThread("line:bot-123:room:r-123");
 
-      expect(result.isDM).toBe(false);
+      expect(result.isDM).toBeFalsy();
       expect(result.metadata).toStrictEqual({ sourceType: "room" });
       expect(mocks.getProfile).not.toHaveBeenCalled();
       expect(mocks.getGroupSummary).not.toHaveBeenCalled();
@@ -3601,7 +3603,7 @@ describe(LineAdapter, () => {
         sourceId: USER_ID,
         sourceType: "user",
       });
-      expect(adapter.isDM(threadId)).toBe(true);
+      expect(adapter.isDM(threadId)).toBeTruthy();
     });
 
     it("fetches the bot's ID once when the adapter has not seen it yet", async () => {
@@ -3790,7 +3792,7 @@ describe(LineAdapter, () => {
     it("rejects more than five messages instead of truncating", async () => {
       await expect(
         adapter.broadcastMessages(["1", "2", "3", "4", "5", "6"])
-      ).rejects.toThrow(/at most 5 messages/);
+      ).rejects.toThrow(/at most 5 messages/u);
 
       expect(mocks.broadcastWithHttpInfo).not.toHaveBeenCalled();
     });
@@ -3804,7 +3806,7 @@ describe(LineAdapter, () => {
     it("rejects a retry key that is not a UUID", async () => {
       await expect(
         adapter.broadcastMessages("Hi", { retryKey: "not-a-uuid" })
-      ).rejects.toThrow(/retryKey must be a UUID/);
+      ).rejects.toThrow(/retryKey must be a UUID/u);
 
       expect(mocks.broadcastWithHttpInfo).not.toHaveBeenCalled();
     });
@@ -4410,7 +4412,7 @@ describe(LineAdapter, () => {
           mentions: [{ index: 0, length: 6, userId: "U1" }],
           text: "@Alice $",
         })
-      ).rejects.toThrow(/1:1 chats/);
+      ).rejects.toThrow(/1:1 chats/u);
     });
 
     it("sends emoji via reply when a token is available", async () => {
@@ -4613,7 +4615,7 @@ describe(LineAdapter, () => {
         expect(message.type).toBe("text");
         return (message as messagingApi.TextMessage).text;
       });
-      expect(texts.every((text) => text.length <= 5000)).toBe(true);
+      expect(texts.every((text) => text.length <= 5000)).toBeTruthy();
       expect(texts.join(" ").split(" ")).toStrictEqual(words);
       expect(result.id).toBe("replied-1");
     });
@@ -4729,7 +4731,7 @@ describe(LineAdapter, () => {
           card: { children: [], title: "Card", type: "card" },
           quoteToken: "qt-1",
         } as never)
-      ).rejects.toThrow(/cannot quote/);
+      ).rejects.toThrow(/cannot quote/u);
 
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
@@ -4811,7 +4813,7 @@ describe(LineAdapter, () => {
           mentions: [{ index: 0, length: 2, userId: "U-alice" }],
           text: "@A hi",
         })
-      ).rejects.toThrow(/1:1 chats/);
+      ).rejects.toThrow(/1:1 chats/u);
 
       expect(mocks.pushMessage).not.toHaveBeenCalled();
       expect(mocks.replyMessage).not.toHaveBeenCalled();
@@ -4835,7 +4837,7 @@ describe(LineAdapter, () => {
           markdown: "Hello @Alice",
           mentions: [{ index: 6, length: 6, userId: "U-alice" }],
         } as never)
-      ).rejects.toThrow(/cannot encode mentions/);
+      ).rejects.toThrow(/cannot encode mentions/u);
 
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
@@ -4889,7 +4891,7 @@ describe(LineAdapter, () => {
       };
 
       await expect(adapter.broadcastMessages(postable)).rejects.toThrow(
-        /not broadcast or multicast/
+        /not broadcast or multicast/u
       );
       await expect(
         adapter.multicastMessages([`U${"a".repeat(32)}`], ["plain", postable])
@@ -4935,7 +4937,7 @@ describe(LineAdapter, () => {
       expect(message).toBeInstanceOf(LineMessage);
       expect(message.quoteToken).toBe("qt-1");
       expect(message.mentions).toStrictEqual([]);
-      expect(message.isMention).toBe(false);
+      expect(message).toMatchObject({ isMention: false });
     });
 
     it("decodes the mentionees array into mentions", () => {
@@ -4969,7 +4971,7 @@ describe(LineAdapter, () => {
         { index: 7, length: 4, type: "all" },
         { index: 12, length: 4, type: "user" },
       ]);
-      expect(message.isMention).toBe(false);
+      expect(message).toMatchObject({ isMention: false });
     });
 
     it("marks the message as a mention when the bot is mentioned", () => {
@@ -4988,8 +4990,8 @@ describe(LineAdapter, () => {
         })
       );
 
-      expect(message.isMention).toBe(true);
-      expect(message.mentions[0]?.isSelf).toBe(true);
+      expect(message.isMention).toBeTruthy();
+      expect(message.mentions[0]?.isSelf).toBeTruthy();
     });
 
     it("drops malformed mentionees without failing the message", () => {

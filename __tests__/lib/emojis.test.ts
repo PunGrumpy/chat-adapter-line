@@ -141,7 +141,7 @@ describe(normalizeEmojiSegments, () => {
       normalizeEmojiSegments("Hello $", [
         { emojiId: "001", index: 0, productId: PRODUCT_ID },
       ])
-    ).toThrow(/must line up with a "\$"/);
+    ).toThrow(/must line up with a "\$"/u);
   });
 
   it("accepts the 20 emoji LINE allows in one message", () => {
@@ -155,6 +155,6 @@ describe(normalizeEmojiSegments, () => {
       normalizeEmojiSegments("$".repeat(21), emojiSegments(21));
 
     expect(attempt).toThrow(ValidationError);
-    expect(attempt).toThrow(/at most 20 emoji/);
+    expect(attempt).toThrow(/at most 20 emoji/u);
   });
 });

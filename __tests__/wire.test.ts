@@ -10,7 +10,7 @@ import {
 } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { HTTPFetchError } from "@line/bot-sdk";
-import type { Message } from "chat";
+import type { ChatInstance, Logger, Message } from "chat";
 import {
   afterEach,
   beforeEach,
@@ -110,7 +110,7 @@ const signedWebhook = (message: Record<string, unknown>): Request => {
 describe("LINE adapter over the real @line/bot-sdk client", () => {
   let fetchMock: Mock<typeof fetch>;
   let adapter: LineAdapter;
-  let processMessage: Mock;
+  let processMessage: Mock<ChatInstance["processMessage"]>;
 
   // The SDK calls fetch(url, init) today, but reading each call back through
   // `new Request` keeps these tests valid if it switches to fetch(request).
@@ -153,14 +153,14 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       })
     );
 
-    processMessage = vi.fn();
+    processMessage = vi.fn<ChatInstance["processMessage"]>();
     const state = createMemoryState();
     await state.connect();
     const logger = {
-      debug: vi.fn(),
-      error: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
+      debug: vi.fn<Logger["debug"]>(),
+      error: vi.fn<Logger["error"]>(),
+      info: vi.fn<Logger["info"]>(),
+      warn: vi.fn<Logger["warn"]>(),
     };
     adapter = createLineAdapter({
       channelAccessToken: CHANNEL_ACCESS_TOKEN,
@@ -170,7 +170,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     await adapter.initialize({
       getLogger: () => logger,
       getState: () => state,
-      processAction: vi.fn(),
+      processAction: vi.fn<ChatInstance["processAction"]>(),
       processMessage,
     } as never);
   };

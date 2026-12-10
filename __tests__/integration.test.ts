@@ -5,7 +5,11 @@ import { Readable } from "node:stream";
 
 import { ValidationError } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
-import type { HTTPFetchError, LineBotClient } from "@line/bot-sdk";
+import type {
+  HTTPFetchError,
+  LineBotClient,
+  messagingApi,
+} from "@line/bot-sdk";
 import { Chat } from "chat";
 import type { Message, Thread } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -42,12 +46,14 @@ const mocks = vi.hoisted(() => {
 
   return {
     HTTPFetchError,
-    getBotInfo: vi.fn(),
-    getMessageContentWithHttpInfo: vi.fn(),
-    markMessagesAsReadByToken: vi.fn(),
-    pushMessage: vi.fn(),
-    replyMessage: vi.fn(),
-    showLoadingAnimation: vi.fn(),
+    getBotInfo: vi.fn<LineBotClient["getBotInfo"]>(),
+    getMessageContentWithHttpInfo:
+      vi.fn<LineBotClient["getMessageContentWithHttpInfo"]>(),
+    markMessagesAsReadByToken:
+      vi.fn<LineBotClient["markMessagesAsReadByToken"]>(),
+    pushMessage: vi.fn<LineBotClient["pushMessage"]>(),
+    replyMessage: vi.fn<LineBotClient["replyMessage"]>(),
+    showLoadingAnimation: vi.fn<LineBotClient["showLoadingAnimation"]>(),
   };
 });
 
@@ -367,7 +373,13 @@ const failingStreamOf = async function* failingStreamOfGen(
 
 describe("LINE adapter inside a real Chat", () => {
   beforeEach(() => {
-    mocks.getBotInfo.mockReset().mockResolvedValue({ userId: BOT_USER_ID });
+    mocks.getBotInfo.mockReset().mockResolvedValue({
+      basicId: "@linebot",
+      chatMode: "bot",
+      displayName: "Bot",
+      markAsReadMode: "manual",
+      userId: BOT_USER_ID,
+    });
     mocks.getMessageContentWithHttpInfo.mockReset();
     mocks.pushMessage
       .mockReset()
@@ -551,7 +563,9 @@ describe("LINE adapter inside a real Chat", () => {
 
     expect(mocks.replyMessage).toHaveBeenCalledOnce();
     const [[{ messages, replyToken }]] = mocks.replyMessage.mock.calls;
-    const texts = messages.map((message: { text: string }) => message.text);
+    const texts = messages.map(
+      (message) => (message as messagingApi.TextMessage).text
+    );
     expect(replyToken).toBe(event.replyToken);
     expect(texts).toHaveLength(3);
     expect(texts.every((text: string) => text.length <= 5000)).toBe(true);

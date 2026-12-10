@@ -16,7 +16,7 @@ import type { LineAdapter } from "../src/index.js";
 
 vi.mock(import("@line/bot-sdk"), () => ({
   LineBotClient: {
-    fromChannelAccessToken: vi.fn(() => ({})),
+    fromChannelAccessToken: vi.fn<() => object>(() => ({})),
   } as unknown as typeof LineBotClient,
 }));
 

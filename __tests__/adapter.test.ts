@@ -14,9 +14,16 @@ import {
 } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { LineBotClient } from "@line/bot-sdk";
-import type { HTTPFetchError } from "@line/bot-sdk";
+import type { HTTPFetchError, messagingApi } from "@line/bot-sdk";
 import { deriveChannelId, NotImplementedError, parseMarkdown } from "chat";
-import type { Attachment, ConsoleLogger, Message } from "chat";
+import type {
+  Attachment,
+  ChatInstance,
+  ConsoleLogger,
+  Logger,
+  Message,
+  WebhookOptions,
+} from "chat";
 import {
   afterEach,
   beforeEach,
@@ -31,6 +38,7 @@ import { LineAdapter, LineFormatConverter } from "../src/adapter.js";
 import { LineMessage } from "../src/message.js";
 import type {
   LineEventSource,
+  LineLifecycleHandler,
   LineMessageEvent,
   LinePostbackEvent,
 } from "../src/types.js";
@@ -61,16 +69,18 @@ const mocks = vi.hoisted(() => {
 
   return {
     HTTPFetchError,
-    broadcastWithHttpInfo: vi.fn(),
-    getBotInfo: vi.fn(),
-    getGroupSummary: vi.fn(),
-    getMessageContentWithHttpInfo: vi.fn(),
-    getProfile: vi.fn(),
-    markMessagesAsReadByToken: vi.fn(),
-    multicastWithHttpInfo: vi.fn(),
-    pushMessage: vi.fn(),
-    replyMessage: vi.fn(),
-    showLoadingAnimation: vi.fn(),
+    broadcastWithHttpInfo: vi.fn<LineBotClient["broadcastWithHttpInfo"]>(),
+    getBotInfo: vi.fn<LineBotClient["getBotInfo"]>(),
+    getGroupSummary: vi.fn<LineBotClient["getGroupSummary"]>(),
+    getMessageContentWithHttpInfo:
+      vi.fn<LineBotClient["getMessageContentWithHttpInfo"]>(),
+    getProfile: vi.fn<LineBotClient["getProfile"]>(),
+    markMessagesAsReadByToken:
+      vi.fn<LineBotClient["markMessagesAsReadByToken"]>(),
+    multicastWithHttpInfo: vi.fn<LineBotClient["multicastWithHttpInfo"]>(),
+    pushMessage: vi.fn<LineBotClient["pushMessage"]>(),
+    replyMessage: vi.fn<LineBotClient["replyMessage"]>(),
+    showLoadingAnimation: vi.fn<LineBotClient["showLoadingAnimation"]>(),
   };
 });
 
@@ -87,7 +97,9 @@ vi.mock(import("@line/bot-sdk"), () => {
     replyMessage = mocks.replyMessage;
     showLoadingAnimation = mocks.showLoadingAnimation;
 
-    static fromChannelAccessToken = vi.fn(() => new MockLineBotClient());
+    static fromChannelAccessToken = vi.fn<() => MockLineBotClient>(
+      () => new MockLineBotClient()
+    );
   }
 
   return {
@@ -100,10 +112,10 @@ vi.mock(import("chat"), async (importOriginal) => {
   const actual = await importOriginal();
 
   const MockConsoleLogger = class ConsoleLogger {
-    debug = vi.fn();
-    error = vi.fn();
-    info = vi.fn();
-    warn = vi.fn();
+    debug = vi.fn<Logger["debug"]>();
+    error = vi.fn<Logger["error"]>();
+    info = vi.fn<Logger["info"]>();
+    warn = vi.fn<Logger["warn"]>();
   };
 
   const MockMessage = class Message {
@@ -343,7 +355,13 @@ describe(LineAdapter, () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getBotInfo.mockResolvedValue({ userId: "bot-123" });
+    mocks.getBotInfo.mockResolvedValue({
+      basicId: "@linebot",
+      chatMode: "bot",
+      displayName: "Bot",
+      markAsReadMode: "manual",
+      userId: "bot-123",
+    });
     adapter = new LineAdapter(validConfig);
   });
 
@@ -414,11 +432,11 @@ describe(LineAdapter, () => {
   describe("initialize", () => {
     it("fetches bot info and sets channelId", async () => {
       const mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       };
 
@@ -437,11 +455,11 @@ describe(LineAdapter, () => {
     it("leaves the channel ID unset when bot info fails", async () => {
       mocks.getBotInfo.mockRejectedValue(new Error("API error"));
       const mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       };
 
@@ -459,11 +477,11 @@ describe(LineAdapter, () => {
     it("does not throw when bot info is rate limited", async () => {
       mocks.getBotInfo.mockRejectedValue(makeRateLimitError(10));
       const mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       };
 
@@ -475,14 +493,14 @@ describe(LineAdapter, () => {
     it("takes the channel ID from the first webhook when bot info fails", async () => {
       mocks.getBotInfo.mockRejectedValue(new Error("API error"));
       const mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
-        processAction: vi.fn(),
-        processMessage: vi.fn(),
+        processAction: vi.fn<ChatInstance["processAction"]>(),
+        processMessage: vi.fn<ChatInstance["processMessage"]>(),
       };
       await adapter.initialize(mockChat as never);
 
@@ -490,13 +508,11 @@ describe(LineAdapter, () => {
         signedRequest({ destination: "Ubot-dest", events: [makeEvent()] })
       );
 
-      const [, threadId, factory] = mockChat.processMessage.mock.calls[0] as [
-        unknown,
-        string,
-        () => Promise<{ threadId: string }>,
-      ];
+      const [[, threadId, factory]] = mockChat.processMessage.mock.calls;
       expect(threadId).toBe("line:Ubot-dest:user:u-123");
-      await expect(factory()).resolves.toMatchObject({
+      await expect(
+        (factory as () => Promise<Message>)()
+      ).resolves.toMatchObject({
         threadId: "line:Ubot-dest:user:u-123",
       });
       expect(
@@ -528,11 +544,11 @@ describe(LineAdapter, () => {
 
     it("encodes thread ID after initialization", async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
 
@@ -616,21 +632,21 @@ describe(LineAdapter, () => {
 
   describe("handleWebhook", () => {
     let mockChat: {
-      processMessage: Mock;
-      processAction: Mock;
+      processMessage: Mock<ChatInstance["processMessage"]>;
+      processAction: Mock<ChatInstance["processAction"]>;
       getLogger: Mock;
     };
 
     beforeEach(async () => {
       mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
-        processAction: vi.fn(),
-        processMessage: vi.fn(),
+        processAction: vi.fn<ChatInstance["processAction"]>(),
+        processMessage: vi.fn<ChatInstance["processMessage"]>(),
       };
 
       await adapter.initialize(mockChat as never);
@@ -651,11 +667,11 @@ describe(LineAdapter, () => {
 
     it("warns once about the channel secret and keeps the secret, signature, and body out of the log", async () => {
       const logger = {
-        child: vi.fn(),
-        debug: vi.fn(),
-        error: vi.fn(),
-        info: vi.fn(),
-        warn: vi.fn(),
+        child: vi.fn<Logger["child"]>(),
+        debug: vi.fn<Logger["debug"]>(),
+        error: vi.fn<Logger["error"]>(),
+        info: vi.fn<Logger["info"]>(),
+        warn: vi.fn<Logger["warn"]>(),
       };
       const loggedAdapter = new LineAdapter({ ...validConfig, logger });
       const body = JSON.stringify({ destination: "ch-123", events: [] });
@@ -734,7 +750,9 @@ describe(LineAdapter, () => {
     });
 
     it("passes the webhook options to processMessage", async () => {
-      const options = { waitUntil: vi.fn() };
+      const options = {
+        waitUntil: vi.fn<NonNullable<WebhookOptions["waitUntil"]>>(),
+      };
 
       await adapter.handleWebhook(
         signedRequest({ destination: "ch-123", events: [makeEvent()] }),
@@ -745,7 +763,9 @@ describe(LineAdapter, () => {
     });
 
     it("passes the webhook options to processAction", async () => {
-      const options = { waitUntil: vi.fn() };
+      const options = {
+        waitUntil: vi.fn<NonNullable<WebhookOptions["waitUntil"]>>(),
+      };
 
       await adapter.handleWebhook(
         signedRequest({ destination: "ch-123", events: [makePostbackEvent()] }),
@@ -873,7 +893,7 @@ describe(LineAdapter, () => {
 
       const [[actionEvent]] = mockChat.processAction.mock.calls;
       expect(actionEvent.actionId).toBe("richmenu-changed-to-b");
-      const { raw }: { raw: LinePostbackEvent } = actionEvent;
+      const { raw } = actionEvent as { raw: LinePostbackEvent };
       expect(raw.postback.params?.status).toBe("SUCCESS");
     });
 
@@ -1061,13 +1081,13 @@ describe(LineAdapter, () => {
       mocks.getBotInfo.mockRejectedValueOnce(new Error("API error"));
       const adapter2 = new LineAdapter(validConfig);
       const mockChat2 = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
-        processMessage: vi.fn(),
+        processMessage: vi.fn<ChatInstance["processMessage"]>(),
       };
 
       await adapter2.initialize(mockChat2 as never);
@@ -1088,8 +1108,8 @@ describe(LineAdapter, () => {
 
   describe("onLifecycleEvent", () => {
     let mockChat: {
-      processMessage: Mock;
-      processAction: Mock;
+      processMessage: Mock<ChatInstance["processMessage"]>;
+      processAction: Mock<ChatInstance["processAction"]>;
       processMemberJoinedChannel: Mock;
       getLogger: Mock;
     };
@@ -1112,15 +1132,16 @@ describe(LineAdapter, () => {
 
     beforeEach(async () => {
       mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
-        processAction: vi.fn(),
-        processMemberJoinedChannel: vi.fn(),
-        processMessage: vi.fn(),
+        processAction: vi.fn<ChatInstance["processAction"]>(),
+        processMemberJoinedChannel:
+          vi.fn<ChatInstance["processMemberJoinedChannel"]>(),
+        processMessage: vi.fn<ChatInstance["processMessage"]>(),
       };
 
       await adapter.initialize(mockChat as never);
@@ -1147,7 +1168,7 @@ describe(LineAdapter, () => {
         },
       ],
     ])("delivers a %s event", async (type, overrides) => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       const response = await deliver(makeLifecycleEvent(overrides));
@@ -1167,7 +1188,7 @@ describe(LineAdapter, () => {
       ["group", { groupId: "g-1", type: "group" }, "line:bot-123:group:g-1"],
       ["room", { roomId: "r-1", type: "room" }, "line:bot-123:room:r-1"],
     ])("resolves a %s source to its thread", async (_l, source, threadId) => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       await deliver(makeLifecycleEvent({ source }));
@@ -1176,7 +1197,7 @@ describe(LineAdapter, () => {
     });
 
     it("delivers an event that carries no reply token", async () => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       await deliver(makeLifecycleEvent({ type: "unfollow" }));
@@ -1186,7 +1207,7 @@ describe(LineAdapter, () => {
     });
 
     it("delivers a redelivered event with the flag set", async () => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       await deliver(
@@ -1198,7 +1219,7 @@ describe(LineAdapter, () => {
     });
 
     it("delivers a standby-mode event with the mode set", async () => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       await deliver(makeLifecycleEvent({ mode: "standby" }));
@@ -1216,7 +1237,7 @@ describe(LineAdapter, () => {
     });
 
     it("delivers lifecycle and message events from one payload", async () => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       const response = await deliver(
@@ -1274,8 +1295,8 @@ describe(LineAdapter, () => {
     });
 
     it("reaches every registered handler", async () => {
-      const first = vi.fn();
-      const second = vi.fn();
+      const first = vi.fn<LineLifecycleHandler>();
+      const second = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(first);
       adapter.onLifecycleEvent(second);
 
@@ -1286,7 +1307,7 @@ describe(LineAdapter, () => {
     });
 
     it("stops delivering once a handler unsubscribes", async () => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       const stop = adapter.onLifecycleEvent(handler);
 
       await deliver(makeLifecycleEvent());
@@ -1297,10 +1318,10 @@ describe(LineAdapter, () => {
     });
 
     it("keeps answering 200 when a handler throws", async () => {
-      const failing = vi.fn(() => {
+      const failing = vi.fn<LineLifecycleHandler>(() => {
         throw new Error("handler exploded");
       });
-      const healthy = vi.fn();
+      const healthy = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(failing);
       adapter.onLifecycleEvent(healthy);
 
@@ -1324,7 +1345,7 @@ describe(LineAdapter, () => {
       ["a source with no ID", { source: { type: "user" } }],
       ["a missing webhookEventId", { webhookEventId: undefined }],
     ])("ignores a malformed event with %s", async (_label, overrides) => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       const response = await deliver(makeLifecycleEvent(overrides));
@@ -1335,7 +1356,7 @@ describe(LineAdapter, () => {
 
     it("delivers to a handler on an adapter with no Chat instance", async () => {
       const standalone = new LineAdapter(validConfig);
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       standalone.onLifecycleEvent(handler);
 
       const response = await standalone.handleWebhook(
@@ -1351,7 +1372,7 @@ describe(LineAdapter, () => {
     });
 
     it("still verifies the signature", async () => {
-      const handler = vi.fn();
+      const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
       const body = JSON.stringify({
@@ -1415,11 +1436,11 @@ describe(LineAdapter, () => {
   describe("parseMessage", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
     });
@@ -2051,11 +2072,11 @@ describe(LineAdapter, () => {
     ): Promise<LineAdapter> => {
       const limited = new LineAdapter({ ...validConfig, maxMediaBytes });
       await limited.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       return limited;
@@ -2175,11 +2196,11 @@ describe(LineAdapter, () => {
   describe("postMessage", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       mocks.pushMessage.mockResolvedValue({
@@ -2298,21 +2319,21 @@ describe(LineAdapter, () => {
 
   describe("reply-first sending", () => {
     let mockChat: {
-      processMessage: Mock;
-      processAction: Mock;
+      processMessage: Mock<ChatInstance["processMessage"]>;
+      processAction: Mock<ChatInstance["processAction"]>;
       getLogger: Mock;
     };
 
     beforeEach(async () => {
       mockChat = {
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
-        processAction: vi.fn(),
-        processMessage: vi.fn(),
+        processAction: vi.fn<ChatInstance["processAction"]>(),
+        processMessage: vi.fn<ChatInstance["processMessage"]>(),
       };
 
       await adapter.initialize(mockChat as never);
@@ -2683,14 +2704,14 @@ describe(LineAdapter, () => {
   describe("LINE errors", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
-        processAction: vi.fn(),
-        processMessage: vi.fn(),
+        processAction: vi.fn<ChatInstance["processAction"]>(),
+        processMessage: vi.fn<ChatInstance["processMessage"]>(),
       } as never);
     });
 
@@ -2837,11 +2858,11 @@ describe(LineAdapter, () => {
   describe("stream", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       mocks.pushMessage.mockResolvedValue({
@@ -3179,17 +3200,20 @@ describe(LineAdapter, () => {
   describe("fetchThread", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
     });
 
     it("fetches user thread info", async () => {
-      mocks.getProfile.mockResolvedValue({ displayName: "John Doe" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John Doe",
+        userId: "u-123",
+      });
 
       const result = await adapter.fetchThread("line:bot-123:user:u-123");
 
@@ -3208,7 +3232,10 @@ describe(LineAdapter, () => {
     });
 
     it("fetches group thread info", async () => {
-      mocks.getGroupSummary.mockResolvedValue({ groupName: "My Group" });
+      mocks.getGroupSummary.mockResolvedValue({
+        groupId: "g-123",
+        groupName: "My Group",
+      });
 
       const result = await adapter.fetchThread("line:bot-123:group:g-123");
 
@@ -3245,7 +3272,10 @@ describe(LineAdapter, () => {
         adapter.fetchThread("line:bot-123:user:u-429")
       ).rejects.toBeInstanceOf(AdapterRateLimitError);
 
-      mocks.getProfile.mockResolvedValue({ displayName: "John Doe" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John Doe",
+        userId: "u-123",
+      });
       const result = await adapter.fetchThread("line:bot-123:user:u-429");
 
       expect(result.metadata).toEqual({ displayName: "John Doe" });
@@ -3273,8 +3303,14 @@ describe(LineAdapter, () => {
       "line:bot-123:group:g-123",
       "line:bot-123:room:r-123",
     ])("reports %s as its own channel", async (threadId) => {
-      mocks.getProfile.mockResolvedValue({ displayName: "John Doe" });
-      mocks.getGroupSummary.mockResolvedValue({ groupName: "My Group" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John Doe",
+        userId: "u-123",
+      });
+      mocks.getGroupSummary.mockResolvedValue({
+        groupId: "g-123",
+        groupName: "My Group",
+      });
 
       const result = await adapter.fetchThread(threadId);
 
@@ -3282,7 +3318,10 @@ describe(LineAdapter, () => {
     });
 
     it("caches thread info for 5 minutes", async () => {
-      mocks.getProfile.mockResolvedValue({ displayName: "John" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John",
+        userId: "u-123",
+      });
 
       const result1 = await adapter.fetchThread("line:bot-123:user:u-123");
       const result2 = await adapter.fetchThread("line:bot-123:user:u-123");
@@ -3292,7 +3331,10 @@ describe(LineAdapter, () => {
     });
 
     it("looks the thread up again once 5 minutes have passed", async () => {
-      mocks.getProfile.mockResolvedValue({ displayName: "John" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John",
+        userId: "u-123",
+      });
 
       vi.useFakeTimers();
       try {
@@ -3311,7 +3353,10 @@ describe(LineAdapter, () => {
     });
 
     it("looks a thread up again once 500 newer threads are cached", async () => {
-      mocks.getProfile.mockResolvedValue({ displayName: "John" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John",
+        userId: "u-123",
+      });
 
       await adapter.fetchThread("line:bot-123:user:u-0");
       for (let index = 1; index <= 500; index += 1) {
@@ -3323,7 +3368,10 @@ describe(LineAdapter, () => {
     });
 
     it("keeps a thread cached while 499 newer threads are", async () => {
-      mocks.getProfile.mockResolvedValue({ displayName: "John" });
+      mocks.getProfile.mockResolvedValue({
+        displayName: "John",
+        userId: "u-123",
+      });
 
       await adapter.fetchThread("line:bot-123:user:u-0");
       for (let index = 1; index <= 499; index += 1) {
@@ -3340,11 +3388,11 @@ describe(LineAdapter, () => {
 
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       mocks.showLoadingAnimation.mockResolvedValue({});
@@ -3457,11 +3505,11 @@ describe(LineAdapter, () => {
 
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       mocks.markMessagesAsReadByToken.mockResolvedValue({});
@@ -3535,11 +3583,11 @@ describe(LineAdapter, () => {
 
     const initialize = (): Promise<void> =>
       adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
 
@@ -3682,11 +3730,11 @@ describe(LineAdapter, () => {
 
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       mocks.broadcastWithHttpInfo.mockResolvedValue(acceptedResponse("req-b"));
@@ -3864,7 +3912,7 @@ describe(LineAdapter, () => {
   describe("reply", () => {
     const threadId = "line:bot-123:user:u-123";
     let state: ReturnType<typeof createMemoryState>;
-    let processMessage: Mock;
+    let processMessage: Mock<ChatInstance["processMessage"]>;
     let logger: { debug: Mock; error: Mock; info: Mock; warn: Mock };
 
     // Delivers a message event and runs the factory the way the Chat SDK
@@ -3889,12 +3937,17 @@ describe(LineAdapter, () => {
     beforeEach(async () => {
       state = createMemoryState();
       await state.connect();
-      processMessage = vi.fn();
-      logger = { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+      processMessage = vi.fn<ChatInstance["processMessage"]>();
+      logger = {
+        debug: vi.fn<Logger["debug"]>(),
+        error: vi.fn<Logger["error"]>(),
+        info: vi.fn<Logger["info"]>(),
+        warn: vi.fn<Logger["warn"]>(),
+      };
       await adapter.initialize({
-        getLogger: vi.fn(() => logger),
+        getLogger: vi.fn<() => Partial<Logger>>(() => logger),
         getState: () => state,
-        processAction: vi.fn(),
+        processAction: vi.fn<ChatInstance["processAction"]>(),
         processMessage,
       } as never);
       mocks.replyMessage.mockResolvedValue({
@@ -4053,11 +4106,11 @@ describe(LineAdapter, () => {
   describe("postMessage LINE-native postables", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
       mocks.pushMessage.mockResolvedValue({
@@ -4556,12 +4609,10 @@ describe(LineAdapter, () => {
       expect(replied).toHaveLength(5);
       expect(pushed).toHaveLength(1);
 
-      const texts = [...replied, ...pushed].map(
-        (message: { text: string; type: string }) => {
-          expect(message.type).toBe("text");
-          return message.text;
-        }
-      );
+      const texts = [...replied, ...pushed].map((message) => {
+        expect(message.type).toBe("text");
+        return (message as messagingApi.TextMessage).text;
+      });
       expect(texts.every((text) => text.length <= 5000)).toBe(true);
       expect(texts.join(" ").split(" ")).toEqual(words);
       expect(result.id).toBe("replied-1");
@@ -4869,11 +4920,11 @@ describe(LineAdapter, () => {
   describe("parseMessage LINE-native fields", () => {
     beforeEach(async () => {
       await adapter.initialize({
-        getLogger: vi.fn(() => ({
-          debug: vi.fn(),
-          error: vi.fn(),
-          info: vi.fn(),
-          warn: vi.fn(),
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn: vi.fn<Logger["warn"]>(),
         })),
       } as never);
     });

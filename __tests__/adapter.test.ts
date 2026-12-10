@@ -24,7 +24,11 @@ import type { Mock } from "vite-plus/test";
 
 import { LineAdapter, LineFormatConverter } from "../src/adapter.js";
 import { LineMessage } from "../src/message.js";
-import type { LineMessageEvent, LinePostbackEvent } from "../src/types.js";
+import type {
+  LineEventSource,
+  LineMessageEvent,
+  LinePostbackEvent,
+} from "../src/types.js";
 
 type StoredAttachment = Attachment & {
   fetchMetadata?: Record<string, string>;
@@ -906,6 +910,113 @@ describe("LineAdapter", () => {
 
       expect(response.status).toBe(200);
       expect(mockChat.processMessage).not.toHaveBeenCalled();
+    });
+
+    it("answers 200 and dispatches nothing when the payload has no events", async () => {
+      const response = await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123" })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
+      expect(mockChat.processAction).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, LineEventSource]>([
+      ["a user event with no user ID", { type: "user" }],
+      ["a group event with no group ID", { type: "group", userId: "u-123" }],
+    ])("skips %s", async (_label, source) => {
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent({ source })],
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
+    });
+
+    it("skips message and postback events once the adapter is disconnected", async () => {
+      await adapter.disconnect();
+
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent(), makePostbackEvent()],
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
+      expect(mockChat.processAction).not.toHaveBeenCalled();
+
+      mocks.pushMessage.mockResolvedValue({ sentMessages: [{ id: "p-1" }] });
+      await adapter.postMessage("line:bot-123:user:u-123", "hi");
+
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
+    });
+
+    it("dispatches the next event and answers 200 when dispatching one throws", async () => {
+      mockChat.processMessage.mockImplementationOnce(() => {
+        throw new Error("dispatch failed");
+      });
+
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makeEvent({ webhookEventId: "evt-1" }),
+            makeEvent({
+              replyToken: "reply-2",
+              source: { type: "user", userId: "u-456" },
+              webhookEventId: "evt-2",
+            }),
+          ],
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).toHaveBeenCalledTimes(2);
+      expect(mockChat.processMessage.mock.calls[1][1]).toBe(
+        "line:bot-123:user:u-456"
+      );
+      expect(
+        mockChat.getLogger.mock.results[0].value.error
+      ).toHaveBeenCalledOnce();
+    });
+
+    it('names a group sender who shares no profile "unknown"', async () => {
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent({ source: { groupId: "g-1", type: "group" } })],
+        })
+      );
+
+      const factory = mockChat.processMessage.mock
+        .calls[0][2] as () => Promise<LineMessage>;
+      expect(await factory()).toMatchObject({
+        author: { userId: "unknown", userName: "unknown" },
+        threadId: "line:bot-123:group:g-1",
+      });
+    });
+
+    it('names a group postback sender who shares no profile "unknown"', async () => {
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makePostbackEvent({ source: { groupId: "g-1", type: "group" } }),
+          ],
+        })
+      );
+
+      expect(mockChat.processAction.mock.calls[0][0]).toMatchObject({
+        threadId: "line:bot-123:group:g-1",
+        user: { userId: "unknown", userName: "unknown" },
+      });
     });
 
     it("uses destination as channelId when bot info not fetched", async () => {

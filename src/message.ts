@@ -13,6 +13,7 @@ import type {
 export interface LineMessageData extends MessageData<LineEvent> {
   emojis: LineEmoji[];
   location?: LineLocation;
+  markAsReadToken?: string;
   media?: LineMediaMetadata;
   mentions: LineMention[];
   quoteToken?: string;
@@ -36,6 +37,13 @@ export class LineMessage extends Message<LineEvent> {
    * and address to send it back on a `location` postable.
    */
   readonly location?: LineLocation;
+
+  /**
+   * Token that marks this message, and every earlier one in its chat, as
+   * read. LINE sends it only on message events, and not on every one.
+   * `thread.markAsRead()` uses it.
+   */
+  readonly markAsReadToken?: string;
 
   /**
    * Provider metadata for the image, video, audio, or file this message
@@ -71,6 +79,7 @@ export class LineMessage extends Message<LineEvent> {
     super(data);
     this.emojis = data.emojis;
     this.location = data.location;
+    this.markAsReadToken = data.markAsReadToken;
     this.media = data.media;
     this.mentions = data.mentions;
     this.quoteToken = data.quoteToken;

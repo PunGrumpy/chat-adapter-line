@@ -358,6 +358,14 @@ const readStreamText = async (
   return { markdown };
 };
 
+const readMarkAsReadToken = (raw: unknown): string | undefined => {
+  if (!(isRecord(raw) && isRecord(raw.message))) {
+    return undefined;
+  }
+  const token = raw.message.markAsReadToken;
+  return isNonEmptyString(token) ? token : undefined;
+};
+
 const readRequestId = (response: {
   httpResponse: Response;
 }): string | undefined =>
@@ -776,6 +784,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       typeof raw.message.quoteToken === "string"
         ? raw.message.quoteToken
         : undefined;
+    const markAsReadToken = isNonEmptyString(raw.message.markAsReadToken)
+      ? raw.message.markAsReadToken
+      : undefined;
     const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
       ? raw.message.quotedMessageId
       : undefined;
@@ -823,6 +834,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       id: raw.webhookEventId,
       isMention: mentionsBot,
       location,
+      markAsReadToken,
       media,
       mentions,
       metadata: {
@@ -1341,6 +1353,28 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         metadata: {},
       };
     }
+  }
+
+  /**
+   * Marks a message, and every earlier message in its chat, as read. LINE
+   * only allows this when Chat is turned on for the official account.
+   */
+  async markAsRead(
+    _threadId: string,
+    messageId: string,
+    message?: Message<LineEvent>
+  ): Promise<void> {
+    const markAsReadToken = readMarkAsReadToken(message?.raw);
+    if (markAsReadToken === undefined) {
+      throw new ValidationError(
+        "line",
+        `LINE has no read token for message ${messageId}. Pass the inbound message itself, such as thread.markAsRead(message), because LINE only sends a token on a message event.`
+      );
+    }
+
+    await this.callLine(() =>
+      this.client.markMessagesAsReadByToken({ markAsReadToken })
+    );
   }
 
   /**

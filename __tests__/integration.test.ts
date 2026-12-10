@@ -82,6 +82,7 @@ const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
 };
 
 const FIRST_CHAT_VERSION_WITH_HISTORY = { major: 4, minor: 20 };
+const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
 
 const chatKeepsThreadHistory = (): boolean =>
@@ -177,7 +178,7 @@ const makeMemberJoinedEvent = (
 
 const createBot = (
   overrides: {
-    concurrency?: "queue";
+    concurrency?: "queue" | "concurrent";
     state?: ReturnType<typeof createMemoryState>;
   } = {}
 ) =>
@@ -332,6 +333,28 @@ describe("LINE adapter inside a real Chat", () => {
       to: GROUP_ID,
     });
   });
+
+  it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_CONCURRENCY))(
+    "answers two mentions in one webhook with two free replies",
+    async () => {
+      bot = createBot({ concurrency: "concurrent" });
+      bot.onNewMention(async (thread) => {
+        await thread.post("hi");
+      });
+      const first = makeGroupTextEvent(`${BOT_MENTION} one`, botMention);
+      const second = makeGroupTextEvent(`${BOT_MENTION} two`, botMention);
+
+      await postWebhook([first, second]);
+
+      const usedTokens = mocks.replyMessage.mock.calls
+        .map(([request]) => request.replyToken)
+        .toSorted();
+      expect(usedTokens).toEqual(
+        [first.replyToken, second.replyToken].toSorted()
+      );
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+    }
+  );
 
   it("routes a postback to onAction with its action ID and value", async () => {
     const actions: {

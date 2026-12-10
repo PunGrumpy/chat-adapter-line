@@ -82,7 +82,7 @@ Then connect LINE to the route:
 
 LINE does not bill Reply API calls, but each Push API call counts against the channel's monthly message quota. That quota varies by plan and by country or region. When the quota is used up, LINE answers a push with 429 and the adapter throws `AdapterRateLimitError`. Its message ends with LINE's reason, `You have reached your monthly limit.`, and `error.cause` is the LINE SDK's `HTTPFetchError`.
 
-When your bot answers an inbound message, the adapter sends that first reply through the Reply API. Later sends use the Push API, because a reply token works once and expires within a minute. You don't need to change any adapter code.
+When your bot answers an inbound message, the adapter sends the reply through the Reply API. LINE gives each event its own reply token, which works once and expires within a minute, so the adapter keeps every unused token for a conversation and spends the newest first, since it has the most time left. Three messages that arrive together can get three free replies. Once the tokens are used up or expired, sends use the Push API. You don't need to change any adapter code.
 
 ### Streaming replies
 
@@ -546,7 +546,7 @@ bot.onMemberJoinedChannel(async (event) => {
 
 `memberJoined` calls the handler once for each new member, with that member's `userId`. A member LINE does not identify is skipped. `join`, which LINE sends when the bot is added to a group or room, calls it once with the bot's own ID as `userId`, as Slack does. Compare it with `event.adapter.botUserId` to tell the bot from a person. LINE sends no inviter, so `inviterId` is never set. Each group or room is its own channel, so `event.channelId` names that conversation.
 
-LINE sends one reply token per event, so the first post for that event goes out over the free Reply API, and each later post, such as the second welcome when two people join at once, goes out over the quota-metered Push API. Unlike `onLifecycleEvent()`, this handler never sees a redelivered or standby-mode event, because the Chat SDK does not deduplicate and a repeated welcome annoys people. `leave` and `memberLeft` are not routed, so use `onLifecycleEvent()` for them.
+LINE sends one reply token per event, so the first post for that event goes out over the free Reply API. A later post, such as the second welcome when two people join at once, uses another unused token from the same conversation when one is still fresh, and otherwise goes out over the quota-metered Push API. Unlike `onLifecycleEvent()`, this handler never sees a redelivered or standby-mode event, because the Chat SDK does not deduplicate and a repeated welcome annoys people. `leave` and `memberLeft` are not routed, so use `onLifecycleEvent()` for them.
 
 ### Broadcast and multicast
 

@@ -45,10 +45,7 @@ jobs:
         run: bun run build
       - name: Create Release PR or Publish to NPM
         id: changesets
-        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          version: npm run changeset version
-          publish: npm run changeset publish
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: "" # Workaround for https://github.com/changesets/action/pull/545
+          version-script: npm run changeset version
+          publish-script: npm run changeset publish

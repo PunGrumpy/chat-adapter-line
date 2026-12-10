@@ -2478,6 +2478,63 @@ describe("LineAdapter", () => {
       });
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
+
+    const twoEventWebhook = (): Request =>
+      signedRequest({
+        destination: "ch-123",
+        events: [
+          makeEvent({ replyToken: "reply-1", webhookEventId: "evt-1" }),
+          makeEvent({ replyToken: "reply-2", webhookEventId: "evt-2" }),
+        ],
+      });
+
+    it("replies to each event of one webhook with that event's own token", async () => {
+      await adapter.handleWebhook(twoEventWebhook());
+
+      await adapter.postMessage("line:bot-123:user:u-123", "first");
+      await adapter.postMessage("line:bot-123:user:u-123", "second");
+
+      expect(
+        mocks.replyMessage.mock.calls.map(([request]) => request.replyToken)
+      ).toEqual(["reply-2", "reply-1"]);
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+    });
+
+    it("spends a token put back after a 429 on the next send", async () => {
+      await adapter.handleWebhook(twoEventWebhook());
+      mocks.replyMessage.mockRejectedValueOnce(makeRateLimitError(7));
+
+      await expect(
+        adapter.postMessage("line:bot-123:user:u-123", "first")
+      ).rejects.toBeInstanceOf(AdapterRateLimitError);
+      await adapter.postMessage("line:bot-123:user:u-123", "second");
+
+      expect(mocks.replyMessage).toHaveBeenLastCalledWith({
+        messages: [{ text: "second", type: "text" }],
+        replyToken: "reply-2",
+      });
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+    });
+
+    it("drops a token put back after a 429 once its original minute is up", async () => {
+      vi.useFakeTimers();
+      try {
+        await seedReplyToken(adapter, { replyToken: "reply-1" });
+        vi.advanceTimersByTime(50_000);
+        mocks.replyMessage.mockRejectedValueOnce(makeRateLimitError(7));
+        await expect(
+          adapter.postMessage("line:bot-123:user:u-123", "first")
+        ).rejects.toBeInstanceOf(AdapterRateLimitError);
+
+        vi.advanceTimersByTime(10_000);
+        await adapter.postMessage("line:bot-123:user:u-123", "second");
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(mocks.replyMessage).toHaveBeenCalledOnce();
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
+    });
   });
 
   describe("stream", () => {

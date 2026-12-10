@@ -9,7 +9,7 @@ import { Chat } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createLineAdapter } from "../src/index.js";
-import { isRecord } from "../src/lib/is-record.js";
+import { isRecord } from "../src/lib/guards.js";
 import type {
   LineEvent,
   LineLifecycleRawEvent,

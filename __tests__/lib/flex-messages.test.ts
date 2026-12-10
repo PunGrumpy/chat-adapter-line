@@ -643,6 +643,39 @@ describe("Flex Messages Utility", () => {
       ]);
     });
 
+    it("percent-encodes a link button URL with Thai text", () => {
+      expect(
+        footerActions(cardWithUrl("https://th.wikipedia.org/wiki/กรุงเทพ"))
+      ).toEqual([
+        {
+          label: "Go",
+          type: "uri",
+          uri: "https://th.wikipedia.org/wiki/%E0%B8%81%E0%B8%A3%E0%B8%B8%E0%B8%87%E0%B9%80%E0%B8%97%E0%B8%9E",
+        },
+      ]);
+    });
+
+    it.each(["tel:+66-2-123-4567", "line://ti/p/@linedevelopers"])(
+      "keeps the link button URL %s as it is",
+      (url) => {
+        expect(footerActions(cardWithUrl(url))).toEqual([
+          { label: "Go", type: "uri", uri: url },
+        ]);
+      }
+    );
+
+    it("percent-encodes a card image URL with Thai text", () => {
+      const bubble = bubbleOf({
+        children: [],
+        imageUrl: "https://cdn.example.com/รูป.png",
+        type: "card",
+      });
+
+      expect(bubble.hero).toMatchObject({
+        url: "https://cdn.example.com/%E0%B8%A3%E0%B8%B9%E0%B8%9B.png",
+      });
+    });
+
     it("renders an inline link as tappable text, labelled by its URL when it has no label", () => {
       const bubble = bubbleOf({
         children: [

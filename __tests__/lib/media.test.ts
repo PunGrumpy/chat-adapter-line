@@ -17,7 +17,7 @@ const ENCODED_URL = "https://example.com/a%20b.jpg?q=%E0%B9%81";
 // 300 Thai characters stay under 2000 raw but become 2700 once encoded.
 const LONG_ONCE_ENCODED_URL = `https://x/${"ก".repeat(300)}`;
 
-describe("buildAudioMessage", () => {
+describe(buildAudioMessage, () => {
   it("builds a native audio message", () => {
     expect(
       buildAudioMessage({ duration: 12_000, originalContentUrl: ORIGINAL })
@@ -60,7 +60,7 @@ describe("buildAudioMessage", () => {
   });
 });
 
-describe("buildMediaMessage", () => {
+describe(buildMediaMessage, () => {
   it.each(["image", "video"] as const)("builds a native %s message", (type) => {
     expect(
       buildMediaMessage(
@@ -174,7 +174,7 @@ type RawMessage = LineMessageEvent["message"];
 const mediaMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
   ({ id: "img-1", type: "image", ...overrides }) as RawMessage;
 
-describe("parseInboundMedia", () => {
+describe(parseInboundMedia, () => {
   it.each(["image", "video", "audio", "file"] as const)(
     "reports the ID and kind of a %s message",
     (kind) => {

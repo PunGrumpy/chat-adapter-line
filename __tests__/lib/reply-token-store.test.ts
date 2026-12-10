@@ -9,7 +9,7 @@ import {
 
 import { ReplyTokenStore } from "../../src/lib/reply-token-store.js";
 
-describe("ReplyTokenStore", () => {
+describe(ReplyTokenStore, () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });

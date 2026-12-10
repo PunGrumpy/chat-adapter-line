@@ -18,7 +18,7 @@ const rawEvent = (
   ...overrides,
 });
 
-describe("isLifecycleEvent", () => {
+describe(isLifecycleEvent, () => {
   it.each([
     "follow",
     "unfollow",
@@ -56,7 +56,7 @@ describe("isLifecycleEvent", () => {
   });
 });
 
-describe("toLifecycleEvent", () => {
+describe(toLifecycleEvent, () => {
   const threadId = "line:ch-1:user:u-123";
 
   it("flattens the event onto the public shape", () => {

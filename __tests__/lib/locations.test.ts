@@ -9,7 +9,7 @@ import type { LineMessageEvent } from "../../src/types.js";
 
 type RawMessage = LineMessageEvent["message"];
 
-const TOKYO = { latitude: 35.679_66, longitude: 139.736_69 };
+const TOKYO = { latitude: 35.67966, longitude: 139.73669 };
 
 const locationMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
   ({
@@ -21,7 +21,7 @@ const locationMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
     ...overrides,
   }) as RawMessage;
 
-describe("parseInboundLocation", () => {
+describe(parseInboundLocation, () => {
   it("reads the coordinates, title, and address", () => {
     expect(parseInboundLocation(locationMessage())).toEqual({
       address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
@@ -72,7 +72,7 @@ describe("parseInboundLocation", () => {
   });
 });
 
-describe("buildLocationMessage", () => {
+describe(buildLocationMessage, () => {
   const location = {
     address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
     title: "my location",

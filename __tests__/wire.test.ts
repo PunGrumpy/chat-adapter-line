@@ -287,7 +287,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       adapter.postMessage(`line:${BOT_USER_ID}:user:`, "Hello")
     ).rejects.toBeInstanceOf(ValidationError);
 
-    expect(await sendRequests()).toHaveLength(0);
+    await expect(sendRequests()).resolves.toHaveLength(0);
   });
 
   it("keeps LINE's reason when a push hits the monthly limit", async () => {
@@ -511,7 +511,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
         await adapter.reply(THREAD_ID, message.id, postable as never);
 
-        expect(await repliedMessages()).toEqual([
+        await expect(repliedMessages()).resolves.toEqual([
           expect.objectContaining({ ...sent, quoteToken: "qt-1" }),
         ]);
       }

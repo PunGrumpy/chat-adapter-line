@@ -6,7 +6,7 @@ const LEADING_MARK = /^\p{M}/u;
 const COMBINING_ACUTE = "́";
 const FAMILY = "👨‍👩‍👧";
 
-describe("splitText", () => {
+describe(splitText, () => {
   it("returns text within the limit as one part", () => {
     expect(splitText("hello", 10)).toEqual(["hello"]);
   });

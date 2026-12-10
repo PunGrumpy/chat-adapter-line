@@ -11,7 +11,7 @@ import { ExpiringMap } from "../../src/lib/expiring-map.js";
 
 const TTL_MS = 1000;
 
-describe("ExpiringMap", () => {
+describe(ExpiringMap, () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });

@@ -17,7 +17,7 @@ const lineDocExample = {
   webhookEventId: "01FZ74A0TDDPYRVKNK77XKC3ZR",
 };
 
-describe("isUnsendEvent", () => {
+describe(isUnsendEvent, () => {
   it("accepts the example from LINE's reference", () => {
     expect(isUnsendEvent(lineDocExample)).toBe(true);
   });

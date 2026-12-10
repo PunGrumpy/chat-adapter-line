@@ -12,7 +12,7 @@ const textMessage = (
   ...overrides,
 });
 
-describe("parseInboundMentions", () => {
+describe(parseInboundMentions, () => {
   it("returns an empty array when there is no mention block", () => {
     expect(parseInboundMentions(textMessage())).toEqual([]);
   });

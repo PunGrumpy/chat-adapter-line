@@ -7,7 +7,7 @@ import {
 
 const FAMILY = "👨‍👩‍👧";
 
-describe("lastGraphemeBoundary", () => {
+describe(lastGraphemeBoundary, () => {
   it("returns the limit for text made of single-unit characters", () => {
     expect(lastGraphemeBoundary("abcdefghij", 4)).toBe(4);
   });
@@ -38,7 +38,7 @@ describe("lastGraphemeBoundary", () => {
   });
 });
 
-describe("truncateGraphemes", () => {
+describe(truncateGraphemes, () => {
   it("keeps the first characters of text made of single-unit characters", () => {
     expect(truncateGraphemes("abcdefghij", 4)).toBe("abcd");
   });

@@ -23,7 +23,7 @@ const textsOf = (messages: messagingApi.Message[]): string[] =>
     message.type === "text" ? [message.text] : []
   );
 
-describe("toLineMessages", () => {
+describe(toLineMessages, () => {
   it("converts a string to a text message", () => {
     expect(toLineMessages("hi", converter)).toEqual([
       { text: "hi", type: "text" },
@@ -295,8 +295,8 @@ describe("toLineMessages", () => {
         {
           location: {
             address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
-            latitude: 35.679_66,
-            longitude: 139.736_69,
+            latitude: 35.67966,
+            longitude: 139.73669,
             title: "my location",
           },
         },
@@ -305,8 +305,8 @@ describe("toLineMessages", () => {
     ).toEqual([
       {
         address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
-        latitude: 35.679_66,
-        longitude: 139.736_69,
+        latitude: 35.67966,
+        longitude: 139.73669,
         title: "my location",
         type: "location",
       },
@@ -316,8 +316,8 @@ describe("toLineMessages", () => {
   it("rejects quote tokens and mentions on a location postable", () => {
     const location = {
       address: "Kioicho",
-      latitude: 35.679_66,
-      longitude: 139.736_69,
+      latitude: 35.67966,
+      longitude: 139.73669,
       title: "my location",
     };
 
@@ -609,7 +609,7 @@ describe("toLineMessages", () => {
   });
 });
 
-describe("toBatchLineMessages", () => {
+describe(toBatchLineMessages, () => {
   it("wraps a single postable", () => {
     expect(toBatchLineMessages("hi", converter)).toEqual([
       { text: "hi", type: "text" },
@@ -659,7 +659,7 @@ describe("toBatchLineMessages", () => {
   });
 });
 
-describe("validateAggregationUnits", () => {
+describe(validateAggregationUnits, () => {
   it("accepts undefined, an empty list, and one short unit", () => {
     expect(() => validateAggregationUnits()).not.toThrow();
     expect(() => validateAggregationUnits([])).not.toThrow();
@@ -679,7 +679,7 @@ describe("validateAggregationUnits", () => {
   });
 });
 
-describe("validateRetryKey", () => {
+describe(validateRetryKey, () => {
   it("accepts undefined and UUIDs", () => {
     expect(() => validateRetryKey()).not.toThrow();
     expect(() =>
@@ -696,7 +696,7 @@ describe("validateRetryKey", () => {
   });
 });
 
-describe("validateMulticastRecipients", () => {
+describe(validateMulticastRecipients, () => {
   const userId = `U${"0".repeat(32)}`;
 
   it("accepts well-formed user IDs up to the limit", () => {
@@ -727,7 +727,7 @@ describe("validateMulticastRecipients", () => {
   });
 });
 
-describe("linePostable", () => {
+describe(linePostable, () => {
   it("returns the same object so the adapter sees the LINE fields", () => {
     const postable = {
       audio: { duration: 1, originalContentUrl: "https://x/a.m4a" },

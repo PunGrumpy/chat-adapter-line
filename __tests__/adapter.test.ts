@@ -14,8 +14,9 @@ import {
 } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { LineBotClient } from "@line/bot-sdk";
+import type { HTTPFetchError } from "@line/bot-sdk";
 import { deriveChannelId, NotImplementedError, parseMarkdown } from "chat";
-import type { Attachment } from "chat";
+import type { Attachment, ConsoleLogger, Message } from "chat";
 import {
   afterEach,
   beforeEach,
@@ -73,7 +74,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@line/bot-sdk", () => {
+vi.mock(import("@line/bot-sdk"), () => {
   class MockLineBotClient {
     broadcastWithHttpInfo = mocks.broadcastWithHttpInfo;
     getBotInfo = mocks.getBotInfo;
@@ -90,13 +91,13 @@ vi.mock("@line/bot-sdk", () => {
   }
 
   return {
-    HTTPFetchError: mocks.HTTPFetchError,
-    LineBotClient: MockLineBotClient,
+    HTTPFetchError: mocks.HTTPFetchError as unknown as typeof HTTPFetchError,
+    LineBotClient: MockLineBotClient as unknown as typeof LineBotClient,
   };
 });
 
-vi.mock("chat", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
+vi.mock(import("chat"), async (importOriginal) => {
+  const actual = await importOriginal();
 
   const MockConsoleLogger = class ConsoleLogger {
     debug = vi.fn();
@@ -131,8 +132,8 @@ vi.mock("chat", async (importOriginal) => {
 
   return {
     ...actual,
-    ConsoleLogger: MockConsoleLogger,
-    Message: MockMessage,
+    ConsoleLogger: MockConsoleLogger as unknown as typeof ConsoleLogger,
+    Message: MockMessage as unknown as typeof Message,
   };
 });
 
@@ -304,7 +305,7 @@ const seedReplyToken = async (
   );
 };
 
-describe("LineFormatConverter", () => {
+describe(LineFormatConverter, () => {
   it("reads LINE text literally instead of as Markdown", () => {
     const converter = new LineFormatConverter();
 
@@ -337,7 +338,7 @@ describe("LineFormatConverter", () => {
   });
 });
 
-describe("LineAdapter", () => {
+describe(LineAdapter, () => {
   let adapter: LineAdapter;
 
   beforeEach(() => {
@@ -665,7 +666,7 @@ describe("LineAdapter", () => {
       );
 
       expect(response.status).toBe(401);
-      expect(await response.text()).toBe("Invalid signature");
+      await expect(response.text()).resolves.toBe("Invalid signature");
       expect(logger.warn).toHaveBeenCalledOnce();
       const logged = JSON.stringify(logger.warn.mock.calls);
       expect(logged).toContain("channelSecret");
@@ -1034,7 +1035,7 @@ describe("LineAdapter", () => {
 
       const factory = mockChat.processMessage.mock
         .calls[0][2] as () => Promise<LineMessage>;
-      expect(await factory()).toMatchObject({
+      await expect(factory()).resolves.toMatchObject({
         author: { userId: "unknown", userName: "unknown" },
         threadId: "line:bot-123:group:g-1",
       });
@@ -1549,8 +1550,8 @@ describe("LineAdapter", () => {
         message: {
           address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
           id: "loc-1",
-          latitude: 35.679_66,
-          longitude: 139.736_69,
+          latitude: 35.67966,
+          longitude: 139.73669,
           title: "my location",
           type: "location",
         },
@@ -1559,8 +1560,8 @@ describe("LineAdapter", () => {
 
       expect(message.location).toEqual({
         address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
-        latitude: 35.679_66,
-        longitude: 139.736_69,
+        latitude: 35.67966,
+        longitude: 139.73669,
         title: "my location",
       });
       expect(message.id).toBe("evt-1");
@@ -1573,7 +1574,7 @@ describe("LineAdapter", () => {
         message: {
           id: "loc-1",
           latitude: 91,
-          longitude: 139.736_69,
+          longitude: 139.73669,
           type: "location",
         },
       } as never);
@@ -1592,16 +1593,16 @@ describe("LineAdapter", () => {
       const event = makeEvent({
         message: {
           id: "loc-1",
-          latitude: 35.679_66,
-          longitude: 139.736_69,
+          latitude: 35.67966,
+          longitude: 139.73669,
           type: "location",
         },
         ...overrides,
       } as never);
 
       expect(adapter.parseMessage(event).location).toEqual({
-        latitude: 35.679_66,
-        longitude: 139.736_69,
+        latitude: 35.67966,
+        longitude: 139.73669,
       });
     });
 
@@ -2928,7 +2929,7 @@ describe("LineAdapter", () => {
         )
       ).rejects.toBe(failure);
 
-      expect(mocks.pushMessage).toHaveBeenCalledTimes(1);
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
     });
 
     it("stops renewing the loading animation once a stream has failed", async () => {
@@ -2950,7 +2951,7 @@ describe("LineAdapter", () => {
         vi.useRealTimers();
       }
 
-      expect(mocks.showLoadingAnimation).toHaveBeenCalledTimes(1);
+      expect(mocks.showLoadingAnimation).toHaveBeenCalledOnce();
     });
 
     it("keeps the loading animation up until a slow stream ends", async () => {
@@ -4221,8 +4222,8 @@ describe("LineAdapter", () => {
 
     const location = {
       address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
-      latitude: 35.679_66,
-      longitude: 139.736_69,
+      latitude: 35.67966,
+      longitude: 139.73669,
       title: "my location",
     };
 

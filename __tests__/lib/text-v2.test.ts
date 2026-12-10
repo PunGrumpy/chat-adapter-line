@@ -11,7 +11,7 @@ import {
 const PRODUCT_ID = "5ac1bfd5040ab15980c9b435";
 const ENCODED_EMOJI = "{emoji0}";
 
-describe("buildTextMessage", () => {
+describe(buildTextMessage, () => {
   it("builds a plain text message without options", () => {
     expect(buildTextMessage("hi")).toEqual({ text: "hi", type: "text" });
   });
@@ -355,7 +355,7 @@ describe("buildTextMessage", () => {
   });
 });
 
-describe("buildTextMessages", () => {
+describe(buildTextMessages, () => {
   it("keeps text of exactly the LINE limit in one message with its quote token", () => {
     const text = "a".repeat(MAX_TEXT_LENGTH);
 

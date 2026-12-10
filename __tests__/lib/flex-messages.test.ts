@@ -206,7 +206,7 @@ describe("Flex Messages Utility", () => {
 
     it("should throw ValidationError if length exceeds 300 chars", () => {
       const longValue = "a".repeat(300);
-      expect(() => serializePostbackData("btn-1", longValue)).toThrowError(
+      expect(() => serializePostbackData("btn-1", longValue)).toThrow(
         ValidationError
       );
     });
@@ -229,7 +229,7 @@ describe("Flex Messages Utility", () => {
     });
   });
 
-  describe("buildFlexMessage", () => {
+  describe(buildFlexMessage, () => {
     it("should convert a basic Card to Flex Message", () => {
       const card: CardElement = {
         children: [
@@ -262,7 +262,7 @@ describe("Flex Messages Utility", () => {
       };
 
       expect(contents.type).toBe("bubble");
-      expect(contents.body.contents.length).toBe(2);
+      expect(contents.body.contents).toHaveLength(2);
       expect((contents.body.contents[0] as { text: string }).text).toBe(
         "My Title"
       );
@@ -270,7 +270,7 @@ describe("Flex Messages Utility", () => {
         "Hello World"
       );
 
-      expect(contents.footer.contents.length).toBe(1);
+      expect(contents.footer.contents).toHaveLength(1);
       expect(
         (contents.footer.contents[0] as { action: { data: string } }).action
           .data
@@ -890,7 +890,7 @@ describe("Flex Messages Utility", () => {
       });
 
       expect(message.altText).toBe(`${"a".repeat(1499)}\n`);
-      expect(message.altText.length).toBe(1500);
+      expect(message.altText).toHaveLength(1500);
     });
 
     it("drops a child with no fallback text instead of showing Empty Card", () => {
@@ -1096,7 +1096,7 @@ describe("Flex Messages Utility", () => {
     });
   });
 
-  describe("buildNativeFlexMessage", () => {
+  describe(buildNativeFlexMessage, () => {
     const bubble = {
       body: {
         contents: [{ text: "Hello", type: "text" }],

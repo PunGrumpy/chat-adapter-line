@@ -21,7 +21,7 @@ const stickerMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
     ...overrides,
   }) as RawMessage;
 
-describe("parseInboundSticker", () => {
+describe(parseInboundSticker, () => {
   it("reads the sticker identity", () => {
     expect(parseInboundSticker(stickerMessage())).toEqual({
       packageId: "446",
@@ -90,7 +90,7 @@ describe("parseInboundSticker", () => {
   });
 });
 
-describe("buildStickerMessage", () => {
+describe(buildStickerMessage, () => {
   it("builds a native sticker message", () => {
     expect(
       buildStickerMessage({ packageId: "446", stickerId: "1988" })

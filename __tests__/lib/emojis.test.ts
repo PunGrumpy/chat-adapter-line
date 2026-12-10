@@ -25,7 +25,7 @@ const textMessage = (
   ...overrides,
 });
 
-describe("parseInboundEmojis", () => {
+describe(parseInboundEmojis, () => {
   it("returns an empty array when the message carries no emoji", () => {
     expect(parseInboundEmojis(textMessage())).toEqual([]);
   });
@@ -104,7 +104,7 @@ describe("parseInboundEmojis", () => {
   });
 });
 
-describe("normalizeEmojiSegments", () => {
+describe(normalizeEmojiSegments, () => {
   it("sorts segments by index", () => {
     const segments = normalizeEmojiSegments("a $ b $", [
       { emojiId: "002", index: 6, productId: PRODUCT_ID },

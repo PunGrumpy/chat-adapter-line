@@ -8,7 +8,7 @@ import {
   sourceIdFrom,
 } from "../../src/lib/thread-id.js";
 
-describe("encodeThreadId", () => {
+describe(encodeThreadId, () => {
   it("encodes a user thread ID", () => {
     const result = encodeThreadId("user", "ch-123", "u-abc");
     expect(result).toBe("line:ch-123:user:u-abc");
@@ -30,7 +30,7 @@ describe("encodeThreadId", () => {
   });
 });
 
-describe("decodeThreadId", () => {
+describe(decodeThreadId, () => {
   it("decodes a valid user thread ID", () => {
     const result = decodeThreadId("line:ch-123:user:u-abc");
     expect(result).toEqual({
@@ -126,7 +126,7 @@ describe("decodeThreadId", () => {
   });
 });
 
-describe("isDM", () => {
+describe(isDM, () => {
   it("returns true for user thread ID", () => {
     expect(isDM("line:ch-123:user:u-abc")).toBe(true);
   });
@@ -152,7 +152,7 @@ describe("isDM", () => {
   });
 });
 
-describe("sourceIdFrom", () => {
+describe(sourceIdFrom, () => {
   it.each([
     ["a user", { type: "user" as const, userId: "u-1" }, "u-1"],
     ["a group", { groupId: "g-1", type: "group" as const }, "g-1"],

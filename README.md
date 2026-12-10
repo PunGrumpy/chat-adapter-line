@@ -409,7 +409,7 @@ await thread.post(
 );
 ```
 
-LINE fetches both URLs itself rather than taking bytes from the bot, so each must be HTTPS and at most 2000 characters, and the host has to be reachable from the internet. A missing, non-HTTPS, or over-long URL throws a `ValidationError` before the adapter calls LINE. Images and videos use the same reply-first, push-fallback delivery as text, and `broadcastMessages()` and `multicastMessages()` accept them too. LINE cannot quote from either, so a `quoteToken`, `mentions`, or `emojis` on one throws, as it does on a card.
+LINE fetches both URLs itself rather than taking bytes from the bot, so each must be HTTPS and at most 2000 characters, and the host has to be reachable from the internet. A missing, non-HTTPS, or over-long URL throws a `ValidationError` before the adapter calls LINE. The adapter percent-encodes non-ASCII text and spaces in each URL, as LINE requires, so a URL with Thai text or spaces can be passed as it is, and a URL that is already encoded is left alone. The 2000-character limit applies to the encoded URL. Images and videos use the same reply-first, push-fallback delivery as text, and `broadcastMessages()` and `multicastMessages()` accept them too. LINE cannot quote from either, so a `quoteToken`, `mentions`, or `emojis` on one throws, as it does on a card.
 
 Hosting and transcoding are yours to handle. The adapter never uploads a file or generates a thumbnail.
 

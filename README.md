@@ -412,7 +412,15 @@ if (set) {
 
 The attachment itself now carries what the Chat SDK has slots for, so code that never touches `message.media` benefits too: `name` is the sender's file name instead of a synthetic one, `size` is the byte count, and `url` points at an externally hosted file. LINE serves its own uploads through an authenticated API rather than a public URL, so `url` stays unset for those and `fetchData()` remains the way to read them. Fetching is still deferred: nothing is downloaded while the webhook is parsed.
 
-LINE needs time to prepare a large video or audio file before it can serve the bytes. Until it finishes, `fetchData()` rejects with an `AdapterError` whose `code` is `CONTENT_NOT_READY`, so catch it and call `fetchData()` again later. For a file the sender's app hosts, `fetchData` is unset and `attachment.url` points at the sender-controlled file, so treat whatever it serves as untrusted input.
+LINE needs time to prepare a large video or audio file before it can serve the bytes. Until it finishes, `fetchData()` rejects with an `AdapterError` whose `code` is `CONTENT_NOT_READY`, so catch it and call `fetchData()` again later.
+
+`fetchData()` reads the content into memory, so it stops at `maxMediaBytes`, 200 MB by default, the largest content LINE documents. Larger content rejects with an `AdapterError` whose `code` is `CONTENT_TOO_LARGE`, before any bytes are read when LINE states the size up front. Raise the limit if your bot handles bigger files:
+
+```typescript
+const adapter = createLineAdapter({ maxMediaBytes: 500 * 1024 * 1024 });
+```
+
+For a file the sender's app hosts, `fetchData` is unset and `attachment.url` points at the sender-controlled file, so treat whatever it serves as untrusted input.
 
 ### Images and videos
 

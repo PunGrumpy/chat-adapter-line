@@ -411,7 +411,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
       const threadId = encodeThreadId(event.source.type, channelId, sourceId);
 
-      this.replyTokens.set(threadId, event.replyToken);
+      this.replyTokens.add(threadId, event.replyToken);
 
       try {
         if (event.type === "postback") {
@@ -479,7 +479,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       lifecycle.replyToken !== undefined &&
       !isVerificationReplyToken(lifecycle.replyToken)
     ) {
-      this.replyTokens.set(threadId, lifecycle.replyToken);
+      this.replyTokens.add(threadId, lifecycle.replyToken);
     }
 
     for (const handler of this.lifecycleHandlers) {
@@ -817,23 +817,23 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     await this.settleLoadingAnimation(threadId);
     this.loadingAnimationShownAt.delete(threadId);
 
-    const replyToken = this.replyTokens.take(threadId);
+    const reply = this.replyTokens.take(threadId);
 
-    if (!replyToken) {
+    if (!reply) {
       return this.pushMessages(sourceId, messages);
     }
 
     try {
       const result = await this.client.replyMessage({
         messages,
-        replyToken,
+        replyToken: reply.token,
       });
       this.logger.debug("Sent via reply API", { threadId });
       return result;
     } catch (error) {
       const rateLimit = toRateLimitError(error);
       if (rateLimit) {
-        this.replyTokens.set(threadId, replyToken);
+        this.replyTokens.restore(threadId, reply);
         throw rateLimit;
       }
 

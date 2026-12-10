@@ -25,40 +25,85 @@ describe("ReplyTokenStore", () => {
 
   it("stores and takes a token", () => {
     const store = new ReplyTokenStore();
-    store.set("thread-1", "token-1");
+    store.add("thread-1", "token-1");
 
-    expect(store.take("thread-1")).toBe("token-1");
+    expect(store.take("thread-1")?.token).toBe("token-1");
   });
 
   it("consumes the token on take (single use)", () => {
     const store = new ReplyTokenStore();
-    store.set("thread-1", "token-1");
+    store.add("thread-1", "token-1");
 
-    expect(store.take("thread-1")).toBe("token-1");
+    expect(store.take("thread-1")?.token).toBe("token-1");
     expect(store.take("thread-1")).toBeUndefined();
   });
 
   it("keeps tokens scoped per thread", () => {
     const store = new ReplyTokenStore();
-    store.set("thread-1", "token-1");
-    store.set("thread-2", "token-2");
+    store.add("thread-1", "token-1");
+    store.add("thread-2", "token-2");
 
-    expect(store.take("thread-1")).toBe("token-1");
-    expect(store.take("thread-2")).toBe("token-2");
+    expect(store.take("thread-1")?.token).toBe("token-1");
+    expect(store.take("thread-2")?.token).toBe("token-2");
   });
 
-  it("replaces an older token for the same thread", () => {
+  it("hands out a thread's tokens oldest first", () => {
     const store = new ReplyTokenStore();
-    store.set("thread-1", "old");
-    store.set("thread-1", "new");
+    store.add("thread-1", "old");
+    store.add("thread-1", "new");
 
-    expect(store.take("thread-1")).toBe("new");
+    expect(store.take("thread-1")?.token).toBe("old");
+    expect(store.take("thread-1")?.token).toBe("new");
+    expect(store.take("thread-1")).toBeUndefined();
+  });
+
+  it("skips a token that expired behind a newer one", () => {
+    const store = new ReplyTokenStore(55_000);
+    store.add("thread-1", "t1");
+    vi.advanceTimersByTime(30_000);
+    store.add("thread-1", "t2");
+    vi.advanceTimersByTime(30_000);
+
+    expect(store.take("thread-1")?.token).toBe("t2");
+  });
+
+  it("puts a restored token back in front with its own deadline", () => {
+    const store = new ReplyTokenStore();
+    store.add("thread-1", "a");
+    store.add("thread-1", "b");
+    const entry = store.take("thread-1");
+    if (!entry) {
+      throw new Error("expected a token");
+    }
+
+    vi.advanceTimersByTime(1000);
+    store.restore("thread-1", entry);
+
+    expect(store.take("thread-1")).toEqual({
+      expiresAt: entry.expiresAt,
+      token: "a",
+    });
+    expect(store.take("thread-1")?.token).toBe("b");
+  });
+
+  it("drops a restored token whose deadline has passed", () => {
+    const store = new ReplyTokenStore(55_000);
+    store.add("thread-1", "a");
+    vi.advanceTimersByTime(50_000);
+    const entry = store.take("thread-1");
+    if (!entry) {
+      throw new Error("expected a token");
+    }
+
+    vi.advanceTimersByTime(10_000);
+    store.restore("thread-1", entry);
+
     expect(store.take("thread-1")).toBeUndefined();
   });
 
   it("expires tokens after the configured TTL", () => {
     const store = new ReplyTokenStore(55_000);
-    store.set("thread-1", "token-1");
+    store.add("thread-1", "token-1");
 
     vi.advanceTimersByTime(55_001);
 
@@ -67,21 +112,21 @@ describe("ReplyTokenStore", () => {
 
   it("returns the token before the TTL elapses", () => {
     const store = new ReplyTokenStore(55_000);
-    store.set("thread-1", "token-1");
+    store.add("thread-1", "token-1");
 
     vi.advanceTimersByTime(54_999);
 
-    expect(store.take("thread-1")).toBe("token-1");
+    expect(store.take("thread-1")?.token).toBe("token-1");
   });
 
   it("evicts the oldest entry when the bound is exceeded", () => {
     const store = new ReplyTokenStore(60_000, 2);
-    store.set("thread-1", "token-1");
-    store.set("thread-2", "token-2");
-    store.set("thread-3", "token-3");
+    store.add("thread-1", "token-1");
+    store.add("thread-2", "token-2");
+    store.add("thread-3", "token-3");
 
     expect(store.take("thread-1")).toBeUndefined();
-    expect(store.take("thread-2")).toBe("token-2");
-    expect(store.take("thread-3")).toBe("token-3");
+    expect(store.take("thread-2")?.token).toBe("token-2");
+    expect(store.take("thread-3")?.token).toBe("token-3");
   });
 });

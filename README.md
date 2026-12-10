@@ -570,6 +570,31 @@ bot.onMemberJoinedChannel(async (event) => {
 
 LINE sends one reply token per event, so the first post for that event goes out over the free Reply API. A later post, such as the second welcome when two people join at once, uses another unused token from the same conversation when one is still fresh, and otherwise goes out over the quota-metered Push API. Unlike `onLifecycleEvent()`, this handler never sees a redelivered or standby-mode event, because the Chat SDK does not deduplicate and a repeated welcome annoys people. `leave` and `memberLeft` are not routed, so use `onLifecycleEvent()` for them.
 
+### Unsent messages
+
+When a user unsends a message, LINE sends an `unsend` event and asks bots to make sure the message [can't be seen or used in the future](https://developers.line.biz/en/docs/messaging-api/receiving-messages/#webhook-unsend-message). The adapter hands that event to the Chat SDK's `bot.onMessageDeleted()`. This needs `chat` 4.37.0 or later. On earlier versions the adapter drops the event, as it always did.
+
+`event.messageId` is LINE's message ID, not the `message.id` your message handler saw. A message's `id` is its webhook event ID, and LINE names an unsent message only by its own ID. Keep LINE's ID when you store a message, then delete by it:
+
+```typescript
+import type { LineMessageEvent } from "chat-adapter-line";
+
+bot.onSubscribedMessage(async (thread, message) => {
+  const lineMessageId = (message.raw as LineMessageEvent).message.id;
+  await db.saveMessage({ lineMessageId, text: message.text });
+});
+
+bot.onMessageDeleted(async (event) => {
+  if (event.adapter.name === "line") {
+    await db.deleteMessage({ lineMessageId: event.messageId });
+  }
+});
+```
+
+`event.threadId` and `event.channelId` name the conversation the message was sent in, `event.deletedAt` is when the user unsent it, and `event.raw` is LINE's untouched event. The event has no `previousMessage`, because LINE sends no content with an unsend. Redelivered and standby-mode unsends are delivered too, as lifecycle events are, so make the delete safe to run twice. A handler that throws is logged and does not change the webhook response.
+
+The Chat SDK's own thread history still keeps the unsent text, and `thread.messages` returns it until that history expires, after seven days by default. The SDK has no way to delete one message from its history. If unsent text must never reach an AI prompt, build the prompt from your own store rather than from `thread.messages`.
+
 ### Broadcast and multicast
 
 `broadcastMessages()` sends to every follower of the channel and `multicastMessages()` sends to up to 500 user IDs. Both accept a single postable or an array of up to five, reuse the same conversion as `postMessage()`, and never consume a reply token:

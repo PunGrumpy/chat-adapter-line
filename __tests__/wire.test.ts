@@ -22,6 +22,7 @@ import type { Mock } from "vite-plus/test";
 
 import type { LineAdapter } from "../src/adapter.js";
 import { createLineAdapter } from "../src/index.js";
+import type { LineAdapterConfig } from "../src/types.js";
 
 const CHANNEL_ACCESS_TOKEN = "test-token";
 const CHANNEL_SECRET = "test-secret";
@@ -47,6 +48,35 @@ const jsonResponse = (
 
 const sentMessagesResponse = (id: string): Response =>
   jsonResponse({ sentMessages: [{ id, quoteToken: `quote-${id}` }] });
+
+interface TrackedBody {
+  closed: () => boolean;
+  pulls: () => number;
+  stream: ReadableStream<Uint8Array>;
+}
+
+const trackedBody = (chunks: string[]): TrackedBody => {
+  const encoder = new TextEncoder();
+  let pulls = 0;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pulls];
+        pulls += 1;
+        if (chunk === undefined) {
+          closed = true;
+          controller.close();
+          return;
+        }
+        controller.enqueue(encoder.encode(chunk));
+      },
+    },
+    // With the default of 1 the stream pulls once before anyone reads it.
+    { highWaterMark: 0 }
+  );
+  return { closed: () => closed, pulls: () => pulls, stream };
+};
 
 const signedWebhook = (message: Record<string, unknown>): Request => {
   const body = JSON.stringify({
@@ -108,15 +138,9 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     return factory();
   };
 
-  beforeEach(async () => {
-    fetchMock = vi.fn<typeof fetch>((input) =>
-      Promise.reject(
-        new Error(
-          `Unexpected fetch ${input instanceof Request ? input.url : String(input)}`
-        )
-      )
-    );
-    vi.stubGlobal("fetch", fetchMock);
+  const startAdapter = async (
+    config: Partial<LineAdapterConfig> = {}
+  ): Promise<void> => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
         basicId: "@bot",
@@ -137,12 +161,25 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     adapter = createLineAdapter({
       channelAccessToken: CHANNEL_ACCESS_TOKEN,
       channelSecret: CHANNEL_SECRET,
+      ...config,
     });
     await adapter.initialize({
       getLogger: () => logger,
       processAction: vi.fn(),
       processMessage,
     } as never);
+  };
+
+  beforeEach(async () => {
+    fetchMock = vi.fn<typeof fetch>((input) =>
+      Promise.reject(
+        new Error(
+          `Unexpected fetch ${input instanceof Request ? input.url : String(input)}`
+        )
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await startAdapter();
   });
 
   afterEach(() => {
@@ -431,6 +468,99 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
+    });
+
+    it("reads a still-preparing response to its end so fetch can reuse the connection", async () => {
+      const body = trackedBody(["preparing"]);
+      fetchMock.mockResolvedValueOnce(
+        new Response(body.stream, { status: 202 })
+      );
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
+      expect(body.closed()).toBe(true);
+    });
+
+    it("rejects content LINE declares above 200 MB without reading it", async () => {
+      const body = trackedBody(["small"]);
+      fetchMock.mockResolvedValueOnce(
+        new Response(body.stream, {
+          headers: { "content-length": String(200 * 1024 * 1024 + 1) },
+          status: 200,
+        })
+      );
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+      expect(body.pulls()).toBe(0);
+    });
+
+    describe("with a small maxMediaBytes", () => {
+      beforeEach(async () => {
+        await startAdapter({ maxMediaBytes: 10 });
+        await adapter.handleWebhook(
+          signedWebhook({
+            contentProvider: { type: "line" },
+            id: "img1",
+            type: "image",
+          })
+        );
+      });
+
+      it("stops reading a body that grows past the limit", async () => {
+        const chunks = Array.from({ length: 100 }, () => "01234");
+        const body = trackedBody(chunks);
+        fetchMock.mockResolvedValueOnce(
+          new Response(body.stream, { status: 200 })
+        );
+        const message = await receivedMessage();
+
+        const rejection: unknown = await message.attachments[0]
+          ?.fetchData?.()
+          .catch((error: unknown) => error);
+
+        expect(rejection).toBeInstanceOf(AdapterError);
+        expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+        expect(body.pulls()).toBeLessThan(chunks.length);
+      });
+
+      it("rejects a declared size over the limit before reading", async () => {
+        const body = trackedBody(["01234567890"]);
+        fetchMock.mockResolvedValueOnce(
+          new Response(body.stream, {
+            headers: { "content-length": "11" },
+            status: 200,
+          })
+        );
+        const message = await receivedMessage();
+
+        const rejection: unknown = await message.attachments[0]
+          ?.fetchData?.()
+          .catch((error: unknown) => error);
+
+        expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+        expect(body.pulls()).toBe(0);
+      });
+
+      it("returns a body exactly at the limit", async () => {
+        fetchMock.mockResolvedValueOnce(
+          new Response("0123456789", { status: 200 })
+        );
+        const message = await receivedMessage();
+
+        const data = await message.attachments[0]?.fetchData?.();
+
+        expect(data?.toString()).toBe("0123456789");
+      });
     });
   });
 });

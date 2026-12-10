@@ -174,6 +174,16 @@ describe("createLineAdapter", () => {
     expect(() => createAdapterWithEmptySecret()).toThrow(ValidationError);
   });
 
+  it("passes maxMediaBytes through to the adapter", () => {
+    expect(() =>
+      createLineAdapter({
+        channelAccessToken: "test-token",
+        channelSecret: "test-secret",
+        maxMediaBytes: 0,
+      })
+    ).toThrow(ValidationError);
+  });
+
   it("exports LineAdapter and LineFormatConverter", async () => {
     const { LineAdapter, LineFormatConverter } =
       await import("../src/index.js");

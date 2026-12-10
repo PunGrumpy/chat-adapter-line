@@ -2039,6 +2039,135 @@ describe("LineAdapter", () => {
     });
   });
 
+  describe("maxMediaBytes", () => {
+    const DEFAULT_LIMIT = 200 * 1024 * 1024;
+
+    const limitedAdapter = async (
+      maxMediaBytes?: number
+    ): Promise<LineAdapter> => {
+      const limited = new LineAdapter({ ...validConfig, maxMediaBytes });
+      await limited.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+      } as never);
+      return limited;
+    };
+
+    const fetchImage = (limited: LineAdapter): Promise<unknown> => {
+      const event = makeEvent({
+        message: { id: "img-big", type: "image" },
+      } as never);
+      const [attachment] = limited.parseMessage(event).attachments;
+      return attachment.fetchData?.() ?? Promise.resolve();
+    };
+
+    const tooLarge = { adapter: "line", code: "CONTENT_TOO_LARGE" };
+
+    it("rejects before reading when LINE declares more than the limit", async () => {
+      const body = Readable.from([Buffer.from("01234567890")]);
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body,
+        httpResponse: new Response(null, {
+          headers: { "content-length": "11" },
+          status: 200,
+        }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter(10)).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect(rejection).toMatchObject(tooLarge);
+      expect(body.destroyed).toBe(true);
+    });
+
+    it("stops reading once the content passes the limit", async () => {
+      const body = Readable.from(["01234", "56789", "X", "never read"]);
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body,
+        httpResponse: new Response(null, { status: 200 }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter(10)).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect(rejection).toMatchObject(tooLarge);
+      expect(body.destroyed).toBe(true);
+    });
+
+    it("returns content exactly at the limit", async () => {
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body: Readable.from(["01234", "56789"]),
+        httpResponse: new Response(null, { status: 200 }),
+      });
+
+      const data = await fetchImage(await limitedAdapter(10));
+
+      expect(String(data)).toBe("0123456789");
+    });
+
+    it("rejects content LINE declares above 200 MB by default", async () => {
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body: Readable.from(["small"]),
+        httpResponse: new Response(null, {
+          headers: { "content-length": String(DEFAULT_LIMIT + 1) },
+          status: 200,
+        }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter()).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toMatchObject(tooLarge);
+    });
+
+    it("accepts content LINE declares at exactly 200 MB by default", async () => {
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body: Readable.from(["ok"]),
+        httpResponse: new Response(null, {
+          headers: { "content-length": String(DEFAULT_LIMIT) },
+          status: 200,
+        }),
+      });
+
+      const data = await fetchImage(await limitedAdapter());
+
+      expect(String(data)).toBe("ok");
+    });
+
+    it("reads a still-preparing response to its end so its connection is released", async () => {
+      const body = Readable.from(["partial"]);
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body,
+        httpResponse: new Response(null, { status: 202 }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter()).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toMatchObject({ code: "CONTENT_NOT_READY" });
+      expect(body.readableEnded).toBe(true);
+    });
+
+    it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+      "rejects maxMediaBytes %s",
+      (value) => {
+        expect(
+          () => new LineAdapter({ ...validConfig, maxMediaBytes: value })
+        ).toThrow(ValidationError);
+      }
+    );
+  });
+
   describe("postMessage", () => {
     beforeEach(async () => {
       await adapter.initialize({

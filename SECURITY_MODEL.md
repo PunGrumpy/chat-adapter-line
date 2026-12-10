@@ -36,6 +36,7 @@ Critical assets across the maintainer's projects, in the maintainer's words: sec
 ## Existing controls
 
 - Constant-time signature comparison that handles length mismatch.
+- Inbound media downloads stop at `maxMediaBytes` (200 MB by default).
 
 ## Out of scope
 

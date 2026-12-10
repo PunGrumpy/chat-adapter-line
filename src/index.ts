@@ -50,6 +50,7 @@ export const createLineAdapter = (
     channelAccessToken: channelAccessToken as string,
     channelSecret: channelSecret as string,
     logger: config?.logger,
+    maxMediaBytes: config?.maxMediaBytes,
     userName: config?.userName,
   });
 };

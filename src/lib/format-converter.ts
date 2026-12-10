@@ -34,6 +34,9 @@ const isBareUrl = (label: string, url: string): boolean =>
  * markers, and task-list checkboxes are kept.
  */
 export class LineFormatConverter extends BaseFormatConverter {
+  // The base class reads this from chat 4.44.0 on; older versions ignore it.
+  protected indentListContinuationLines = true;
+
   toAst(platformText: string): Root {
     return root([paragraph([text(platformText)])]);
   }

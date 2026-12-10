@@ -1,7 +1,6 @@
 /* eslint-disable max-classes-per-file */
 import crypto from "node:crypto";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 
 import { createMemoryState } from "@chat-adapter/state-memory";
@@ -9,13 +8,13 @@ import { Chat } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createLineAdapter } from "../src/index.js";
-import { isRecord } from "../src/lib/guards.js";
 import type {
   LineEvent,
   LineLifecycleRawEvent,
   LineMessageEvent,
   LinePostbackEvent,
 } from "../src/types.js";
+import { installedChatIsAtLeast } from "./chat-version.js";
 
 const mocks = vi.hoisted(() => {
   class HTTPFetchError extends Error {
@@ -85,31 +84,6 @@ const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
 const FIRST_CHAT_VERSION_WITH_HISTORY = { major: 4, minor: 20 };
 const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
-
-const readInstalledChatVersion = (): string => {
-  const manifest: unknown = JSON.parse(
-    readFileSync(
-      new URL("../node_modules/chat/package.json", import.meta.url),
-      "utf-8"
-    )
-  );
-  if (!isRecord(manifest) || typeof manifest.version !== "string") {
-    throw new Error("Could not read the installed chat version");
-  }
-  return manifest.version;
-};
-
-const installedChatIsAtLeast = (version: {
-  major: number;
-  minor: number;
-}): boolean => {
-  const [major = 0, minor = 0] = readInstalledChatVersion()
-    .split(".")
-    .map(Number);
-  return (
-    major > version.major || (major === version.major && minor >= version.minor)
-  );
-};
 
 const chatKeepsThreadHistory = (): boolean =>
   installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_HISTORY);

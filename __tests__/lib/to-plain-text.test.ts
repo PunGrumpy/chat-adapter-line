@@ -3,6 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { LineFormatConverter } from "../../src/lib/format-converter.js";
 import { toPlainText } from "../../src/lib/to-plain-text.js";
+import { installedChatIsAtLeast } from "../chat-version.js";
+
+const FIRST_CHAT_VERSION_WITH_LIST_INDENT = { major: 4, minor: 44 };
 
 describe("toPlainText", () => {
   it("returns plain text unchanged", () => {
@@ -79,6 +82,41 @@ describe("toPlainText", () => {
 
   it("indents nested lists", () => {
     expect(toPlainText("- a\n  - b\n- c")).toBe("- a\n  - b\n- c");
+  });
+
+  it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_LIST_INDENT))(
+    "keeps every line of a code block in a bullet item under the item",
+    () => {
+      const input =
+        "- Install it:\n\n  ```bash\n  bun add chat\n  bun add chat-adapter-line\n  ```\n- Done";
+      expect(toPlainText(input)).toBe(
+        "- Install it:\n\n  bun add chat\n  bun add chat-adapter-line\n- Done"
+      );
+    }
+  );
+
+  it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_LIST_INDENT))(
+    "keeps every line of a code block in a numbered item under the item",
+    () => {
+      const input =
+        "1. Install it:\n\n   ```bash\n   bun add chat\n   bun add chat-adapter-line\n   ```\n2. Done";
+      expect(toPlainText(input)).toBe(
+        "1. Install it:\n\n   bun add chat\n   bun add chat-adapter-line\n2. Done"
+      );
+    }
+  );
+
+  it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_LIST_INDENT))(
+    "keeps the second line of a list item's paragraph under the item",
+    () => {
+      expect(toPlainText("- line one  \n  line two\n- next")).toBe(
+        "- line one\n  line two\n- next"
+      );
+    }
+  );
+
+  it("leaves a list of single-line items as it was", () => {
+    expect(toPlainText("- a\n- b\n1. c")).toBe("- a\n- b\n\n1. c");
   });
 
   it("strips horizontal rules", () => {

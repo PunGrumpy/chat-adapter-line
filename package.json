@@ -59,10 +59,10 @@
     "@chat-adapter/state-memory": "4.47.0",
     "@types/node": "^26.6.11",
     "chat": "^4.47.0",
-    "oxfmt": "^0.43.0",
-    "oxlint": "^1.58.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "typescript": "~5.9.3",
-    "ultracite": "7.4.3",
+    "ultracite": "8.3.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@0.1.24",
     "vite-plus": "0.1.24"
   },

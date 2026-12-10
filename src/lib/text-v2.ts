@@ -40,26 +40,22 @@ const toPlaceholders = (
   const emojis = normalizeEmojiSegments(text, options.emojis ?? []);
 
   return [
-    ...mentions.map(
-      (segment, position): Placeholder => ({
-        index: segment.index,
-        key: `mention${position}`,
-        length: segment.length,
-        value: { mentionee: toMentionee(segment), type: "mention" },
-      })
-    ),
-    ...emojis.map(
-      (segment, position): Placeholder => ({
-        index: segment.index,
-        key: `emoji${position}`,
-        length: EMOJI_PLACEHOLDER.length,
-        value: {
-          emojiId: segment.emojiId,
-          productId: segment.productId,
-          type: "emoji",
-        },
-      })
-    ),
+    ...mentions.map((segment, position): Placeholder => ({
+      index: segment.index,
+      key: `mention${position}`,
+      length: segment.length,
+      value: { mentionee: toMentionee(segment), type: "mention" },
+    })),
+    ...emojis.map((segment, position): Placeholder => ({
+      index: segment.index,
+      key: `emoji${position}`,
+      length: EMOJI_PLACEHOLDER.length,
+      value: {
+        emojiId: segment.emojiId,
+        productId: segment.productId,
+        type: "emoji",
+      },
+    })),
   ];
 };
 

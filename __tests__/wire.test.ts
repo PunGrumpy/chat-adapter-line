@@ -10,7 +10,7 @@ import {
 } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { HTTPFetchError } from "@line/bot-sdk";
-import type { Message } from "chat";
+import type { ChatInstance, Logger, Message } from "chat";
 import {
   afterEach,
   beforeEach,
@@ -110,7 +110,7 @@ const signedWebhook = (message: Record<string, unknown>): Request => {
 describe("LINE adapter over the real @line/bot-sdk client", () => {
   let fetchMock: Mock<typeof fetch>;
   let adapter: LineAdapter;
-  let processMessage: Mock;
+  let processMessage: Mock<ChatInstance["processMessage"]>;
 
   // The SDK calls fetch(url, init) today, but reading each call back through
   // `new Request` keeps these tests valid if it switches to fetch(request).
@@ -140,6 +140,31 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     return factory();
   };
 
+  // Runs the factory the Chat SDK would run, which stores the quote token.
+  const receiveQuotable = async (): Promise<Message<LineEvent>> => {
+    await adapter.handleWebhook(
+      signedWebhook({
+        id: "msg-1",
+        quoteToken: "qt-1",
+        text: "hi",
+        type: "text",
+      })
+    );
+    return receivedMessage();
+  };
+
+  const repliedMessages = async (): Promise<unknown> => {
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      body: { replyToken: REPLY_TOKEN },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/message/reply",
+    });
+    const body = requests[0]?.body;
+    return isRecord(body) ? body.messages : undefined;
+  };
+
   const startAdapter = async (
     config: Partial<LineAdapterConfig> = {}
   ): Promise<void> => {
@@ -153,14 +178,14 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       })
     );
 
-    processMessage = vi.fn();
+    processMessage = vi.fn<ChatInstance["processMessage"]>();
     const state = createMemoryState();
     await state.connect();
     const logger = {
-      debug: vi.fn(),
-      error: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
+      debug: vi.fn<Logger["debug"]>(),
+      error: vi.fn<Logger["error"]>(),
+      info: vi.fn<Logger["info"]>(),
+      warn: vi.fn<Logger["warn"]>(),
     };
     adapter = createLineAdapter({
       channelAccessToken: CHANNEL_ACCESS_TOKEN,
@@ -170,7 +195,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     await adapter.initialize({
       getLogger: () => logger,
       getState: () => state,
-      processAction: vi.fn(),
+      processAction: vi.fn<ChatInstance["processAction"]>(),
       processMessage,
     } as never);
   };
@@ -220,7 +245,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       `Bearer ${CHANNEL_ACCESS_TOKEN}`
     );
     expect(requests[0]?.headers.get("content-type")).toMatch(
-      /^application\/json/
+      /^application\/json/u
     );
     expect(result.id).toBe("pushed-1");
   });
@@ -270,12 +295,12 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     const result = await adapter.postMessage(THREAD_ID, "Hello");
 
     const requests = await sendRequests();
-    expect(requests.map(({ url }) => url)).toEqual([
+    expect(requests.map(({ url }) => url)).toStrictEqual([
       "https://api.line.me/v2/bot/message/reply",
       "https://api.line.me/v2/bot/message/push",
     ]);
     expect(requests[0]?.body).toMatchObject({ replyToken: REPLY_TOKEN });
-    expect(requests[1]?.body).toEqual({
+    expect(requests[1]?.body).toStrictEqual({
       messages: [{ text: "Hello", type: "text" }],
       to: USER_ID,
     });
@@ -287,7 +312,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       adapter.postMessage(`line:${BOT_USER_ID}:user:`, "Hello")
     ).rejects.toBeInstanceOf(ValidationError);
 
-    expect(await sendRequests()).toHaveLength(0);
+    await expect(sendRequests()).resolves.toHaveLength(0);
   });
 
   it("keeps LINE's reason when a push hits the monthly limit", async () => {
@@ -301,7 +326,9 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
     expect(rejection).toBeInstanceOf(AdapterRateLimitError);
     const rateLimit = rejection as AdapterRateLimitError;
-    expect(rateLimit.message).toMatch(/You have reached your monthly limit\.$/);
+    expect(rateLimit.message).toMatch(
+      /You have reached your monthly limit\.$/u
+    );
     expect(rateLimit.retryAfter).toBeUndefined();
     expect(rateLimit.cause).toBeInstanceOf(HTTPFetchError);
     expect((rateLimit.cause as HTTPFetchError).status).toBe(429);
@@ -364,7 +391,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(rejection).toBeInstanceOf(errorClass);
       const mapped = rejection as AdapterError;
       expect(mapped).toMatchObject({ adapter: "line", code });
-      expect(mapped.message.endsWith(`: ${reason}`)).toBe(true);
+      expect(mapped.message.endsWith(`: ${reason}`)).toBeTruthy();
       expect(mapped.cause).toBeInstanceOf(HTTPFetchError);
       expect((mapped.cause as HTTPFetchError).status).toBe(status);
     }
@@ -387,7 +414,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       url: "https://api.line.me/v2/bot/message/broadcast",
     });
     expect(requests[0]?.headers.get("x-line-retry-key")).toBe(RETRY_KEY);
-    expect(result).toEqual({ messageCount: 1, requestId: "req-1" });
+    expect(result).toStrictEqual({ messageCount: 1, requestId: "req-1" });
   });
 
   it("multicasts to its recipients with the retry key and returns the request ID", async () => {
@@ -407,7 +434,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       url: "https://api.line.me/v2/bot/message/multicast",
     });
     expect(requests[0]?.headers.get("x-line-retry-key")).toBe(RETRY_KEY);
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       messageCount: 1,
       recipientCount: 2,
       requestId: "req-2",
@@ -437,7 +464,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(requests[0]?.headers.get("authorization")).toBe(
         `Bearer ${CHANNEL_ACCESS_TOKEN}`
       );
-      expect(user).toEqual({
+      expect(user).toStrictEqual({
         avatarUrl: "https://profile.line-scdn.net/alice",
         fullName: "Alice",
         isBot: false,
@@ -459,31 +486,6 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     const media = {
       originalContentUrl: "https://example.com/original.jpg",
       previewImageUrl: "https://example.com/preview.jpg",
-    };
-
-    // Runs the factory the Chat SDK would run, which stores the quote token.
-    const receiveQuotable = async (): Promise<Message<LineEvent>> => {
-      await adapter.handleWebhook(
-        signedWebhook({
-          id: "msg-1",
-          quoteToken: "qt-1",
-          text: "hi",
-          type: "text",
-        })
-      );
-      return receivedMessage();
-    };
-
-    const repliedMessages = async (): Promise<unknown> => {
-      const requests = await sendRequests();
-      expect(requests).toHaveLength(1);
-      expect(requests[0]).toMatchObject({
-        body: { replyToken: REPLY_TOKEN },
-        method: "POST",
-        url: "https://api.line.me/v2/bot/message/reply",
-      });
-      const body = requests[0]?.body;
-      return isRecord(body) ? body.messages : undefined;
     };
 
     it.each([
@@ -511,7 +513,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
         await adapter.reply(THREAD_ID, message.id, postable as never);
 
-        expect(await repliedMessages()).toEqual([
+        await expect(repliedMessages()).resolves.toStrictEqual([
           expect.objectContaining({ ...sent, quoteToken: "qt-1" }),
         ]);
       }
@@ -601,7 +603,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(rejection).toBeInstanceOf(ValidationError);
       expect(
         (rejection as ValidationError).message.endsWith(`: ${reason}`)
-      ).toBe(true);
+      ).toBeTruthy();
     });
   });
 
@@ -678,7 +680,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
         .catch((error: unknown) => error);
 
       expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
-      expect(body.closed()).toBe(true);
+      expect(body.closed()).toBeTruthy();
     });
 
     it("rejects content LINE declares above 200 MB without reading it", async () => {

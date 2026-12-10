@@ -17,9 +17,9 @@ const lineDocExample = {
   webhookEventId: "01FZ74A0TDDPYRVKNK77XKC3ZR",
 };
 
-describe("isUnsendEvent", () => {
+describe(isUnsendEvent, () => {
   it("accepts the example from LINE's reference", () => {
-    expect(isUnsendEvent(lineDocExample)).toBe(true);
+    expect(isUnsendEvent(lineDocExample)).toBeTruthy();
   });
 
   it.each([
@@ -28,6 +28,6 @@ describe("isUnsendEvent", () => {
     ["a source that is not an object", { source: "group" }],
     ["a message event", { type: "message" }],
   ])("rejects %s", (_label, overrides) => {
-    expect(isUnsendEvent({ ...lineDocExample, ...overrides })).toBe(false);
+    expect(isUnsendEvent({ ...lineDocExample, ...overrides })).toBeFalsy();
   });
 });

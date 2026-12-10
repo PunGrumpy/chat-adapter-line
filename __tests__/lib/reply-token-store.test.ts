@@ -9,7 +9,7 @@ import {
 
 import { ReplyTokenStore } from "../../src/lib/reply-token-store.js";
 
-describe("ReplyTokenStore", () => {
+describe(ReplyTokenStore, () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -79,7 +79,7 @@ describe("ReplyTokenStore", () => {
     vi.advanceTimersByTime(1000);
     store.restore("thread-1", entry);
 
-    expect(store.take("thread-1")).toEqual({
+    expect(store.take("thread-1")).toStrictEqual({
       expiresAt: entry.expiresAt,
       token: "b",
     });

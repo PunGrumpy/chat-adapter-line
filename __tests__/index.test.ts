@@ -14,10 +14,10 @@ import {
 import { createLineAdapter } from "../src/index.js";
 import type { LineAdapter } from "../src/index.js";
 
-vi.mock("@line/bot-sdk", () => ({
+vi.mock(import("@line/bot-sdk"), () => ({
   LineBotClient: {
-    fromChannelAccessToken: vi.fn(() => ({})),
-  },
+    fromChannelAccessToken: vi.fn<() => object>(() => ({})),
+  } as unknown as typeof LineBotClient,
 }));
 
 const webhookStatus = async (
@@ -45,7 +45,7 @@ const createAdapterWithEmptySecret = () =>
     channelSecret: "",
   });
 
-describe("createLineAdapter", () => {
+describe(createLineAdapter, () => {
   beforeEach(() => {
     vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "");
     vi.stubEnv("LINE_CHANNEL_SECRET", "");

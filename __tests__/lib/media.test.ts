@@ -17,11 +17,11 @@ const ENCODED_URL = "https://example.com/a%20b.jpg?q=%E0%B9%81";
 // 300 Thai characters stay under 2000 raw but become 2700 once encoded.
 const LONG_ONCE_ENCODED_URL = `https://x/${"ก".repeat(300)}`;
 
-describe("buildAudioMessage", () => {
+describe(buildAudioMessage, () => {
   it("builds a native audio message", () => {
     expect(
       buildAudioMessage({ duration: 12_000, originalContentUrl: ORIGINAL })
-    ).toEqual({
+    ).toStrictEqual({
       duration: 12_000,
       originalContentUrl: ORIGINAL,
       type: "audio",
@@ -60,14 +60,14 @@ describe("buildAudioMessage", () => {
   });
 });
 
-describe("buildMediaMessage", () => {
+describe(buildMediaMessage, () => {
   it.each(["image", "video"] as const)("builds a native %s message", (type) => {
     expect(
       buildMediaMessage(
         { originalContentUrl: ORIGINAL, previewImageUrl: PREVIEW },
         type
       )
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: ORIGINAL,
       previewImageUrl: PREVIEW,
       type,
@@ -124,7 +124,7 @@ describe("buildMediaMessage", () => {
       },
     ],
   ])("rejects a %s longer than 2000 characters", (_label, media) => {
-    expect(() => buildMediaMessage(media, "video")).toThrow(/2000 characters/);
+    expect(() => buildMediaMessage(media, "video")).toThrow(/2000 characters/u);
   });
 
   it("percent-encodes URLs with Thai text and spaces", () => {
@@ -133,7 +133,7 @@ describe("buildMediaMessage", () => {
         { originalContentUrl: THAI_URL, previewImageUrl: THAI_URL },
         "image"
       )
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: ENCODED_THAI_URL,
       previewImageUrl: ENCODED_THAI_URL,
       type: "image",
@@ -146,7 +146,7 @@ describe("buildMediaMessage", () => {
         { originalContentUrl: ENCODED_URL, previewImageUrl: ENCODED_URL },
         "video"
       )
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: ENCODED_URL,
       previewImageUrl: ENCODED_URL,
       type: "video",
@@ -159,13 +159,13 @@ describe("buildMediaMessage", () => {
         { originalContentUrl: LONG_ONCE_ENCODED_URL, previewImageUrl: PREVIEW },
         "image"
       )
-    ).toThrow(/2000 characters/);
+    ).toThrow(/2000 characters/u);
   });
 
   it("names the failing field for the type it was given", () => {
     expect(() =>
       buildMediaMessage({ previewImageUrl: PREVIEW }, "video")
-    ).toThrow(/video\.originalContentUrl/);
+    ).toThrow(/video\.originalContentUrl/u);
   });
 });
 
@@ -174,13 +174,13 @@ type RawMessage = LineMessageEvent["message"];
 const mediaMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
   ({ id: "img-1", type: "image", ...overrides }) as RawMessage;
 
-describe("parseInboundMedia", () => {
+describe(parseInboundMedia, () => {
   it.each(["image", "video", "audio", "file"] as const)(
     "reports the ID and kind of a %s message",
     (kind) => {
       expect(
         parseInboundMedia(mediaMessage({ id: "m-1", type: kind }))
-      ).toEqual({ kind, providerMessageId: "m-1" });
+      ).toStrictEqual({ kind, providerMessageId: "m-1" });
     }
   );
 
@@ -206,7 +206,7 @@ describe("parseInboundMedia", () => {
           type: "file",
         })
       )
-    ).toEqual({
+    ).toStrictEqual({
       fileName: "report.pdf",
       fileSize: 138_024,
       kind: "file",
@@ -234,7 +234,7 @@ describe("parseInboundMedia", () => {
     expect(
       parseInboundMedia(mediaMessage({ contentProvider: { type: "line" } }))
         ?.contentProvider
-    ).toEqual({ type: "line" });
+    ).toStrictEqual({ type: "line" });
   });
 
   it("keeps an external content provider and its URLs", () => {
@@ -248,7 +248,7 @@ describe("parseInboundMedia", () => {
           },
         })
       )?.contentProvider
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: "https://example.com/original.jpg",
       previewImageUrl: "https://example.com/preview.jpg",
       type: "external",
@@ -267,7 +267,7 @@ describe("parseInboundMedia", () => {
     ["a provider of an unknown type", { contentProvider: { type: "s3" } }],
     ["a provider that is not an object", { contentProvider: "line" }],
   ])("drops %s but keeps the attachment", (_label, overrides) => {
-    expect(parseInboundMedia(mediaMessage(overrides as never))).toEqual({
+    expect(parseInboundMedia(mediaMessage(overrides as never))).toStrictEqual({
       kind: "image",
       providerMessageId: "img-1",
     });
@@ -284,7 +284,7 @@ describe("parseInboundMedia", () => {
           },
         })
       )?.contentProvider
-    ).toEqual({
+    ).toStrictEqual({
       originalContentUrl: "https://example.com/original.jpg",
       type: "external",
     });
@@ -297,7 +297,7 @@ describe("parseInboundMedia", () => {
       total: 2,
     };
 
-    expect(parseInboundMedia(mediaMessage({ imageSet }))).toEqual({
+    expect(parseInboundMedia(mediaMessage({ imageSet }))).toStrictEqual({
       imageSet,
       kind: "image",
       providerMessageId: "img-1",
@@ -307,7 +307,7 @@ describe("parseInboundMedia", () => {
   it("keeps the set ID when an old Android client omits index and total", () => {
     expect(
       parseInboundMedia(mediaMessage({ imageSet: { id: "abc" } }))?.imageSet
-    ).toEqual({ id: "abc" });
+    ).toStrictEqual({ id: "abc" });
   });
 
   it("leaves imageSet off an image sent on its own", () => {
@@ -318,7 +318,7 @@ describe("parseInboundMedia", () => {
     ["an imageSet that is not an object", { imageSet: "x" }],
     ["an imageSet with an empty ID", { imageSet: { id: "" } }],
   ])("drops %s but keeps the attachment", (_label, overrides) => {
-    expect(parseInboundMedia(mediaMessage(overrides as never))).toEqual({
+    expect(parseInboundMedia(mediaMessage(overrides as never))).toStrictEqual({
       kind: "image",
       providerMessageId: "img-1",
     });
@@ -329,7 +329,7 @@ describe("parseInboundMedia", () => {
       parseInboundMedia(
         mediaMessage({ imageSet: { id: "abc", index: 0, total: -1 } })
       )
-    ).toEqual({
+    ).toStrictEqual({
       imageSet: { id: "abc" },
       kind: "image",
       providerMessageId: "img-1",

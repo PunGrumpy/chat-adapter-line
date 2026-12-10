@@ -5,6 +5,11 @@ import { Readable } from "node:stream";
 
 import { ValidationError } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
+import type {
+  HTTPFetchError,
+  LineBotClient,
+  messagingApi,
+} from "@line/bot-sdk";
 import { Chat } from "chat";
 import type { Message, Thread } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -41,16 +46,18 @@ const mocks = vi.hoisted(() => {
 
   return {
     HTTPFetchError,
-    getBotInfo: vi.fn(),
-    getMessageContentWithHttpInfo: vi.fn(),
-    markMessagesAsReadByToken: vi.fn(),
-    pushMessage: vi.fn(),
-    replyMessage: vi.fn(),
-    showLoadingAnimation: vi.fn(),
+    getBotInfo: vi.fn<LineBotClient["getBotInfo"]>(),
+    getMessageContentWithHttpInfo:
+      vi.fn<LineBotClient["getMessageContentWithHttpInfo"]>(),
+    markMessagesAsReadByToken:
+      vi.fn<LineBotClient["markMessagesAsReadByToken"]>(),
+    pushMessage: vi.fn<LineBotClient["pushMessage"]>(),
+    replyMessage: vi.fn<LineBotClient["replyMessage"]>(),
+    showLoadingAnimation: vi.fn<LineBotClient["showLoadingAnimation"]>(),
   };
 });
 
-vi.mock("@line/bot-sdk", () => {
+vi.mock(import("@line/bot-sdk"), () => {
   class MockLineBotClient {
     getBotInfo = mocks.getBotInfo;
     getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
@@ -63,8 +70,8 @@ vi.mock("@line/bot-sdk", () => {
   }
 
   return {
-    HTTPFetchError: mocks.HTTPFetchError,
-    LineBotClient: MockLineBotClient,
+    HTTPFetchError: mocks.HTTPFetchError as unknown as typeof HTTPFetchError,
+    LineBotClient: MockLineBotClient as unknown as typeof LineBotClient,
   };
 });
 
@@ -346,7 +353,7 @@ const postWebhook = async (
   return response;
 };
 
-const streamOf = async function* streamOfGen(
+const streamOf = async function* streamOf(
   ...texts: string[]
 ): AsyncGenerator<string> {
   for (const text of texts) {
@@ -354,7 +361,7 @@ const streamOf = async function* streamOfGen(
   }
 };
 
-const failingStreamOf = async function* failingStreamOfGen(
+const failingStreamOf = async function* failingStreamOf(
   error: Error,
   ...texts: string[]
 ): AsyncGenerator<string> {
@@ -366,7 +373,13 @@ const failingStreamOf = async function* failingStreamOfGen(
 
 describe("LINE adapter inside a real Chat", () => {
   beforeEach(() => {
-    mocks.getBotInfo.mockReset().mockResolvedValue({ userId: BOT_USER_ID });
+    mocks.getBotInfo.mockReset().mockResolvedValue({
+      basicId: "@linebot",
+      chatMode: "bot",
+      displayName: "Bot",
+      markAsReadMode: "manual",
+      userId: BOT_USER_ID,
+    });
     mocks.getMessageContentWithHttpInfo.mockReset();
     mocks.pushMessage
       .mockReset()
@@ -389,9 +402,8 @@ describe("LINE adapter inside a real Chat", () => {
     const response = await postWebhook([event]);
 
     expect(response.status).toBe(200);
-    expect(mentioned).toEqual([`${BOT_MENTION} hello`]);
-    expect(mocks.replyMessage).toHaveBeenCalledTimes(1);
-    expect(mocks.replyMessage).toHaveBeenCalledWith({
+    expect(mentioned).toStrictEqual([`${BOT_MENTION} hello`]);
+    expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "hi", type: "text" }],
       replyToken: event.replyToken,
     });
@@ -414,8 +426,8 @@ describe("LINE adapter inside a real Chat", () => {
     ]);
     await postWebhook([makeGroupTextEvent("a follow-up with no mention")]);
 
-    expect(mentioned).toEqual([`${BOT_MENTION} join us`]);
-    expect(subscribed).toEqual(["a follow-up with no mention"]);
+    expect(mentioned).toStrictEqual([`${BOT_MENTION} join us`]);
+    expect(subscribed).toStrictEqual(["a follow-up with no mention"]);
   });
 
   it("pushes to the group once the reply token is spent", async () => {
@@ -427,13 +439,11 @@ describe("LINE adapter inside a real Chat", () => {
 
     await postWebhook([event]);
 
-    expect(mocks.replyMessage).toHaveBeenCalledTimes(1);
-    expect(mocks.replyMessage).toHaveBeenCalledWith({
+    expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "first", type: "text" }],
       replyToken: event.replyToken,
     });
-    expect(mocks.pushMessage).toHaveBeenCalledTimes(1);
-    expect(mocks.pushMessage).toHaveBeenCalledWith({
+    expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "second", type: "text" }],
       to: GROUP_ID,
     });
@@ -446,20 +456,16 @@ describe("LINE adapter inside a real Chat", () => {
       await bot.initialize();
     });
 
-    const expectPushedReminder = (): void => {
-      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
-        messages: [{ text: "reminder", type: "text" }],
-        to: DM_USER_ID,
-      });
-      expect(mocks.replyMessage).not.toHaveBeenCalled();
-    };
-
     it("pushes a message the bot sends first to the channel openDM names", async () => {
       const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
 
       await bot.channel(threadId).post("reminder");
 
-      expectPushedReminder();
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "reminder", type: "text" }],
+        to: DM_USER_ID,
+      });
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
     });
 
     it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP))(
@@ -470,7 +476,11 @@ describe("LINE adapter inside a real Chat", () => {
 
         await chat.thread?.(threadId).post("reminder");
 
-        expectPushedReminder();
+        expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [{ text: "reminder", type: "text" }],
+          to: DM_USER_ID,
+        });
+        expect(mocks.replyMessage).not.toHaveBeenCalled();
       }
     );
   });
@@ -490,7 +500,7 @@ describe("LINE adapter inside a real Chat", () => {
       const usedTokens = mocks.replyMessage.mock.calls
         .map(([request]) => request.replyToken)
         .toSorted();
-      expect(usedTokens).toEqual(
+      expect(usedTokens).toStrictEqual(
         [first.replyToken, second.replyToken].toSorted()
       );
       expect(mocks.pushMessage).not.toHaveBeenCalled();
@@ -513,30 +523,40 @@ describe("LINE adapter inside a real Chat", () => {
 
     await postWebhook([makePostbackEvent("id=approve&v=yes")]);
 
-    expect(actions).toEqual([
+    expect(actions).toStrictEqual([
       { actionId: "approve", userId: SENDER_ID, value: "yes" },
     ]);
   });
 
-  it("answers 401 to a bad signature and runs no handler, then accepts the same event once signed correctly", async () => {
-    const mentioned: string[] = [];
-    bot.onNewMention(async (thread, message) => {
-      mentioned.push(message.text);
-      await thread.post("hi");
+  describe("a webhook with a bad signature", () => {
+    let mentioned: string[];
+    let event: LineMessageEvent;
+
+    beforeEach(() => {
+      mentioned = [];
+      bot.onNewMention(async (thread, message) => {
+        mentioned.push(message.text);
+        await thread.post("hi");
+      });
+      event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
     });
-    const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
 
-    const rejected = await postWebhook([event], "not-the-channel-secret");
+    it("answers 401 and runs no handler", async () => {
+      const rejected = await postWebhook([event], "not-the-channel-secret");
 
-    expect(rejected.status).toBe(401);
-    expect(mentioned).toEqual([]);
-    expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(rejected.status).toBe(401);
+      expect(mentioned).toStrictEqual([]);
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+    });
 
-    const accepted = await postWebhook([event]);
+    it("leaves the same event to be accepted once signed correctly", async () => {
+      await postWebhook([event], "not-the-channel-secret");
+      const accepted = await postWebhook([event]);
 
-    expect(accepted.status).toBe(200);
-    expect(mentioned).toEqual([`${BOT_MENTION} hello`]);
-    expect(mocks.replyMessage).toHaveBeenCalledTimes(1);
+      expect(accepted.status).toBe(200);
+      expect(mentioned).toStrictEqual([`${BOT_MENTION} hello`]);
+      expect(mocks.replyMessage).toHaveBeenCalledOnce();
+    });
   });
 
   it("sends a post longer than LINE's text limit as several messages in one reply", async () => {
@@ -548,12 +568,17 @@ describe("LINE adapter inside a real Chat", () => {
 
     await postWebhook([event]);
 
-    expect(mocks.replyMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.replyMessage).toHaveBeenCalledOnce();
     const [[{ messages, replyToken }]] = mocks.replyMessage.mock.calls;
-    const texts = messages.map((message: { text: string }) => message.text);
+    const texts = messages.map(
+      (message) => (message as messagingApi.TextMessage).text
+    );
     expect(replyToken).toBe(event.replyToken);
-    expect(texts).toHaveLength(3);
-    expect(texts.every((text: string) => text.length <= 5000)).toBe(true);
+    expect(texts.map((text) => text.length <= 5000)).toStrictEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(texts.join(" ")).toBe(words.join(" "));
     expect(mocks.pushMessage).not.toHaveBeenCalled();
   });
@@ -639,7 +664,7 @@ describe("LINE adapter inside a real Chat", () => {
       await postWebhook([makeGroupTextEvent(firstText, botMention)]);
       await postWebhook([makeGroupTextEvent(followUpText)]);
 
-      expect(seen).toEqual([
+      expect(seen).toStrictEqual([
         {
           messages: [followUpText, "welcome", firstText],
           recent: [firstText, "welcome", followUpText],
@@ -647,6 +672,7 @@ describe("LINE adapter inside a real Chat", () => {
       ]);
     }
   );
+
   describe("onMemberJoinedChannel", () => {
     it("fires once per joined member and welcomes them over the free reply", async () => {
       const joined: { channelId: string; userId: string }[] = [];
@@ -659,16 +685,15 @@ describe("LINE adapter inside a real Chat", () => {
       const response = await postWebhook([event]);
 
       expect(response.status).toBe(200);
-      expect(joined).toEqual([
+      expect(joined).toStrictEqual([
         { channelId: GROUP_CHANNEL_ID, userId: NEWCOMER_ID },
         { channelId: GROUP_CHANNEL_ID, userId: SECOND_NEWCOMER_ID },
       ]);
-      expect(mocks.replyMessage).toHaveBeenCalledTimes(1);
-      expect(mocks.replyMessage).toHaveBeenCalledWith({
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
         messages: [{ text: "Welcome!", type: "text" }],
         replyToken: event.replyToken,
       });
-      expect(mocks.pushMessage).toHaveBeenCalledTimes(1);
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
     });
 
     it("skips a joined member LINE did not identify", async () => {
@@ -679,7 +704,7 @@ describe("LINE adapter inside a real Chat", () => {
 
       await postWebhook([makeMemberJoinedEvent([undefined, NEWCOMER_ID])]);
 
-      expect(joined).toEqual([NEWCOMER_ID]);
+      expect(joined).toStrictEqual([NEWCOMER_ID]);
     });
 
     it("fires once with the bot's own ID when the bot joins a group", async () => {
@@ -694,7 +719,7 @@ describe("LINE adapter inside a real Chat", () => {
 
       await postWebhook([event]);
 
-      expect(joined).toEqual([
+      expect(joined).toStrictEqual([
         { channelId: GROUP_CHANNEL_ID, userId: BOT_USER_ID },
       ]);
       expect(inviterId).toBeUndefined();
@@ -717,7 +742,7 @@ describe("LINE adapter inside a real Chat", () => {
         makeMemberJoinedEvent([NEWCOMER_ID]),
       ]);
 
-      expect(people).toEqual([NEWCOMER_ID]);
+      expect(people).toStrictEqual([NEWCOMER_ID]);
     });
 
     it.each([
@@ -734,7 +759,7 @@ describe("LINE adapter inside a real Chat", () => {
         makeLifecycleEvent({ type: "join", ...overrides }),
       ]);
 
-      expect(joined).toEqual([]);
+      expect(joined).toStrictEqual([]);
     });
 
     it("fires nothing for LINE's webhook verification token", async () => {
@@ -749,7 +774,7 @@ describe("LINE adapter inside a real Chat", () => {
         }),
       ]);
 
-      expect(joined).toEqual([]);
+      expect(joined).toStrictEqual([]);
     });
 
     it("fires nothing for events that are not joins", async () => {
@@ -771,7 +796,7 @@ describe("LINE adapter inside a real Chat", () => {
         }),
       ]);
 
-      expect(joined).toEqual([]);
+      expect(joined).toStrictEqual([]);
     });
 
     it("keeps onLifecycleEvent delivering redelivered and standby events", async () => {
@@ -790,7 +815,7 @@ describe("LINE adapter inside a real Chat", () => {
         makeLifecycleEvent({ mode: "standby", type: "join" }),
       ]);
 
-      expect(seen).toEqual([
+      expect(seen).toStrictEqual([
         "memberJoined:active:false",
         "memberJoined:active:true",
         "join:standby:false",
@@ -944,15 +969,17 @@ describe("LINE adapter inside a real Chat", () => {
         const response = await postWebhook([unsend]);
 
         expect(response.status).toBe(200);
-        expect(threads).toEqual([GROUP_CHANNEL_ID]);
-        expect(deleted).toHaveLength(1);
-        const [event] = deleted;
-        expect(event?.messageId).toBe(message.message.id);
-        expect(event?.threadId).toBe(threads[0]);
-        expect(event?.channelId).toBe(threads[0]);
-        expect(event?.adapter.name).toBe("line");
-        expect(event?.deletedAt).toEqual(new Date(unsend.timestamp));
-        expect(event?.raw).toEqual(unsend);
+        expect(threads).toStrictEqual([GROUP_CHANNEL_ID]);
+        expect(deleted).toMatchObject([
+          {
+            adapter: { name: "line" },
+            channelId: GROUP_CHANNEL_ID,
+            deletedAt: new Date(unsend.timestamp),
+            messageId: message.message.id,
+            threadId: GROUP_CHANNEL_ID,
+          },
+        ]);
+        expect(deleted[0]?.raw).toStrictEqual(unsend);
       }
     );
 
@@ -971,7 +998,7 @@ describe("LINE adapter inside a real Chat", () => {
           makeUnsendEvent("msg-standby", { mode: "standby" }),
         ]);
 
-        expect(deleted).toEqual(["msg-redelivered", "msg-standby"]);
+        expect(deleted).toStrictEqual(["msg-redelivered", "msg-standby"]);
       }
     );
 
@@ -1000,10 +1027,12 @@ describe("LINE adapter inside a real Chat", () => {
         await postWebhook([message]);
         await postWebhook([makeUnsendEvent(message.message.id)]);
 
-        expect(deleted).toEqual([message.message.id]);
-        expect(mentions).toEqual([`${BOT_MENTION} hello`]);
-        expect(subscribed).toEqual([]);
-        expect(lifecycle).toEqual([]);
+        expect({ deleted, lifecycle, mentions, subscribed }).toStrictEqual({
+          deleted: [message.message.id],
+          lifecycle: [],
+          mentions: [`${BOT_MENTION} hello`],
+          subscribed: [],
+        });
         expect(mocks.replyMessage).not.toHaveBeenCalled();
         expect(mocks.pushMessage).not.toHaveBeenCalled();
       }
@@ -1019,7 +1048,7 @@ describe("LINE adapter inside a real Chat", () => {
       const response = await postWebhook([makeUnsendEvent("msg-1")]);
 
       expect(response.status).toBe(200);
-      expect(attempts).toEqual(["msg-1"]);
+      expect(attempts).toStrictEqual(["msg-1"]);
     });
 
     it("answers 200 and calls no LINE API when nothing handles deletes", async () => {
@@ -1076,8 +1105,8 @@ describe("LINE adapter inside a real Chat", () => {
         release.dispatchEvent(new Event("release"));
         await first;
 
-        expect(downloads).toEqual(["photo-bytes"]);
-        expect(reparsedKinds).toEqual(["image"]);
+        expect(downloads).toStrictEqual(["photo-bytes"]);
+        expect(reparsedKinds).toStrictEqual(["image"]);
         expect(mocks.getMessageContentWithHttpInfo).toHaveBeenCalledWith(
           image.message.id
         );

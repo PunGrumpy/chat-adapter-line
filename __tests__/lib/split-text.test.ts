@@ -6,38 +6,53 @@ const LEADING_MARK = /^\p{M}/u;
 const COMBINING_ACUTE = "́";
 const FAMILY = "👨‍👩‍👧";
 
-describe("splitText", () => {
+describe(splitText, () => {
   it("returns text within the limit as one part", () => {
-    expect(splitText("hello", 10)).toEqual(["hello"]);
+    expect(splitText("hello", 10)).toStrictEqual(["hello"]);
   });
 
   it("returns no parts for empty or blank text", () => {
-    expect(splitText("", 10)).toEqual([]);
-    expect(splitText("   ", 10)).toEqual([]);
+    expect(splitText("", 10)).toStrictEqual([]);
+    expect(splitText("   ", 10)).toStrictEqual([]);
   });
 
   it("breaks at a paragraph break", () => {
-    expect(splitText("aaaaaa\n\nbbbbbb", 10)).toEqual(["aaaaaa", "bbbbbb"]);
+    expect(splitText("aaaaaa\n\nbbbbbb", 10)).toStrictEqual([
+      "aaaaaa",
+      "bbbbbb",
+    ]);
   });
 
   it("prefers a paragraph break over a later line break", () => {
-    expect(splitText("aaaaaa\n\nbb\ncc", 12)).toEqual(["aaaaaa", "bb\ncc"]);
+    expect(splitText("aaaaaa\n\nbb\ncc", 12)).toStrictEqual([
+      "aaaaaa",
+      "bb\ncc",
+    ]);
   });
 
   it("falls back to a line break", () => {
-    expect(splitText("aaaaaaa\nbbbbbbb", 10)).toEqual(["aaaaaaa", "bbbbbbb"]);
+    expect(splitText("aaaaaaa\nbbbbbbb", 10)).toStrictEqual([
+      "aaaaaaa",
+      "bbbbbbb",
+    ]);
   });
 
   it("falls back to a space", () => {
-    expect(splitText("aaaa bbbb cccc", 10)).toEqual(["aaaa bbbb", "cccc"]);
+    expect(splitText("aaaa bbbb cccc", 10)).toStrictEqual([
+      "aaaa bbbb",
+      "cccc",
+    ]);
   });
 
   it("ignores a separator in the front half of the window", () => {
-    expect(splitText("a bbbbbbbbbbbb", 10)).toEqual(["a bbbbbbbb", "bbbb"]);
+    expect(splitText("a bbbbbbbbbbbb", 10)).toStrictEqual([
+      "a bbbbbbbb",
+      "bbbb",
+    ]);
   });
 
   it("cuts hard when there is no separator", () => {
-    expect(splitText("x".repeat(25), 10)).toEqual([
+    expect(splitText("x".repeat(25), 10)).toStrictEqual([
       "x".repeat(10),
       "x".repeat(10),
       "x".repeat(5),
@@ -45,7 +60,7 @@ describe("splitText", () => {
   });
 
   it("never splits a surrogate pair", () => {
-    expect(splitText(`${"a".repeat(9)}😀b`, 10)).toEqual([
+    expect(splitText(`${"a".repeat(9)}😀b`, 10)).toStrictEqual([
       "a".repeat(9),
       "😀b",
     ]);
@@ -57,25 +72,25 @@ describe("splitText", () => {
 
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
-    expect(parts.every((part) => part.length <= 10)).toBe(true);
-    expect(parts.some((part) => LEADING_MARK.test(part))).toBe(false);
+    expect(parts.every((part) => part.length <= 10)).toBeTruthy();
+    expect(parts.some((part) => LEADING_MARK.test(part))).toBeFalsy();
   });
 
   it("never splits a joined emoji sequence", () => {
-    expect(splitText(`${"a".repeat(5)}${FAMILY}`, 8)).toEqual([
+    expect(splitText(`${"a".repeat(5)}${FAMILY}`, 8)).toStrictEqual([
       "a".repeat(5),
       FAMILY,
     ]);
   });
 
   it("never splits a flag", () => {
-    expect(splitText("🇹🇭🇯🇵", 6)).toEqual(["🇹🇭", "🇯🇵"]);
+    expect(splitText("🇹🇭🇯🇵", 6)).toStrictEqual(["🇹🇭", "🇯🇵"]);
   });
 
   it("never separates a letter from its combining accent", () => {
     const accented = `e${COMBINING_ACUTE}`;
 
-    expect(splitText(accented.repeat(5), 5)).toEqual([
+    expect(splitText(accented.repeat(5), 5)).toStrictEqual([
       accented.repeat(2),
       accented.repeat(2),
       accented,
@@ -88,7 +103,7 @@ describe("splitText", () => {
 
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
-    expect(parts.every((part) => part.length <= 5)).toBe(true);
+    expect(parts.every((part) => part.length <= 5)).toBeTruthy();
   });
 
   it("splits Thai text without spaces inside every letter cluster", () => {
@@ -97,8 +112,8 @@ describe("splitText", () => {
 
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
-    expect(parts.every((part) => part.length <= 50)).toBe(true);
-    expect(parts.some((part) => LEADING_MARK.test(part))).toBe(false);
+    expect(parts.every((part) => part.length <= 50)).toBeTruthy();
+    expect(parts.some((part) => LEADING_MARK.test(part))).toBeFalsy();
   });
 
   it("keeps every part within the limit and loses only separators", () => {

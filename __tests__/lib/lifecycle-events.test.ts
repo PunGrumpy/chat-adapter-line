@@ -18,7 +18,7 @@ const rawEvent = (
   ...overrides,
 });
 
-describe("isLifecycleEvent", () => {
+describe(isLifecycleEvent, () => {
   it.each([
     "follow",
     "unfollow",
@@ -27,11 +27,11 @@ describe("isLifecycleEvent", () => {
     "memberJoined",
     "memberLeft",
   ])("accepts a %s event", (type) => {
-    expect(isLifecycleEvent(rawEvent({ type } as never))).toBe(true);
+    expect(isLifecycleEvent(rawEvent({ type } as never))).toBeTruthy();
   });
 
   it("accepts an event with no reply token", () => {
-    expect(isLifecycleEvent(rawEvent({ type: "unfollow" }))).toBe(true);
+    expect(isLifecycleEvent(rawEvent({ type: "unfollow" }))).toBeTruthy();
   });
 
   it.each([
@@ -44,7 +44,7 @@ describe("isLifecycleEvent", () => {
     ["a missing timestamp", { timestamp: undefined }],
     ["a missing webhookEventId", { webhookEventId: undefined }],
   ])("rejects %s", (_label, overrides) => {
-    expect(isLifecycleEvent(rawEvent(overrides as never))).toBe(false);
+    expect(isLifecycleEvent(rawEvent(overrides as never))).toBeFalsy();
   });
 
   it.each([
@@ -52,17 +52,17 @@ describe("isLifecycleEvent", () => {
     ["a string", "follow"],
     ["undefined", undefined],
   ])("rejects %s", (_label, value) => {
-    expect(isLifecycleEvent(value)).toBe(false);
+    expect(isLifecycleEvent(value)).toBeFalsy();
   });
 });
 
-describe("toLifecycleEvent", () => {
+describe(toLifecycleEvent, () => {
   const threadId = "line:ch-1:user:u-123";
 
   it("flattens the event onto the public shape", () => {
     const event = rawEvent({ replyToken: "rt-1" });
 
-    expect(toLifecycleEvent(event, threadId, "u-123")).toEqual({
+    expect(toLifecycleEvent(event, threadId, "u-123")).toStrictEqual({
       isRedelivery: false,
       mode: "active",
       raw: event,
@@ -95,7 +95,7 @@ describe("toLifecycleEvent", () => {
         threadId,
         "u-123"
       ).isRedelivery
-    ).toBe(true);
+    ).toBeTruthy();
   });
 
   it("preserves standby mode", () => {
@@ -120,7 +120,7 @@ describe("toLifecycleEvent", () => {
       "g-1"
     );
 
-    expect(event.members).toEqual(["u-1", "u-2"]);
+    expect(event.members).toStrictEqual(["u-1", "u-2"]);
     expect(event.sourceType).toBe("group");
     expect(event.userId).toBeUndefined();
   });
@@ -136,7 +136,7 @@ describe("toLifecycleEvent", () => {
         "line:ch-1:room:r-1",
         "r-1"
       ).members
-    ).toEqual(["u-1"]);
+    ).toStrictEqual(["u-1"]);
   });
 
   it("drops members LINE reports without a user ID", () => {
@@ -159,7 +159,7 @@ describe("toLifecycleEvent", () => {
         threadId,
         "u-123"
       ).isUnblocked
-    ).toBe(true);
+    ).toBeTruthy();
   });
 
   it("leaves isUnblocked off when LINE omits it", () => {

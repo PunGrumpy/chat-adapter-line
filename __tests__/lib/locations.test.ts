@@ -9,7 +9,7 @@ import type { LineMessageEvent } from "../../src/types.js";
 
 type RawMessage = LineMessageEvent["message"];
 
-const TOKYO = { latitude: 35.679_66, longitude: 139.736_69 };
+const TOKYO = { latitude: 35.67966, longitude: 139.73669 };
 
 const locationMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
   ({
@@ -21,9 +21,9 @@ const locationMessage = (overrides: Partial<RawMessage> = {}): RawMessage =>
     ...overrides,
   }) as RawMessage;
 
-describe("parseInboundLocation", () => {
+describe(parseInboundLocation, () => {
   it("reads the coordinates, title, and address", () => {
-    expect(parseInboundLocation(locationMessage())).toEqual({
+    expect(parseInboundLocation(locationMessage())).toStrictEqual({
       address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
       title: "my location",
       ...TOKYO,
@@ -41,13 +41,13 @@ describe("parseInboundLocation", () => {
       parseInboundLocation(
         locationMessage({ address: undefined, title: undefined })
       )
-    ).toEqual(TOKYO);
+    ).toStrictEqual(TOKYO);
   });
 
   it("omits an empty title and address", () => {
     expect(
       parseInboundLocation(locationMessage({ address: "", title: "" }))
-    ).toEqual(TOKYO);
+    ).toStrictEqual(TOKYO);
   });
 
   it.each([
@@ -72,7 +72,7 @@ describe("parseInboundLocation", () => {
   });
 });
 
-describe("buildLocationMessage", () => {
+describe(buildLocationMessage, () => {
   const location = {
     address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
     title: "my location",
@@ -80,7 +80,7 @@ describe("buildLocationMessage", () => {
   };
 
   it("builds a native location message", () => {
-    expect(buildLocationMessage(location)).toEqual({
+    expect(buildLocationMessage(location)).toStrictEqual({
       ...location,
       type: "location",
     });
@@ -123,7 +123,7 @@ describe("buildLocationMessage", () => {
     expect(() => buildLocationMessage(inbound)).toThrow(ValidationError);
     expect(
       buildLocationMessage({ ...inbound, address: "Kioicho", title: "Office" })
-    ).toEqual({
+    ).toStrictEqual({
       address: "Kioicho",
       title: "Office",
       type: "location",

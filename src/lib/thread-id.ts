@@ -36,7 +36,7 @@ const malformedThreadId = (threadId: string): ValidationError =>
 
 /**
  * Decode a LINE thread ID into its components.
- * @throws ValidationError if the thread ID format is invalid or the source ID is empty
+ * @throws {ValidationError} if the thread ID format is invalid or the source ID is empty
  */
 export const decodeThreadId = (threadId: string): LineThreadId => {
   if (!threadId.startsWith(LINE_THREAD_ID_PREFIX)) {

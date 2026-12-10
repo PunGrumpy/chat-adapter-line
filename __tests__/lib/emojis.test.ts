@@ -25,9 +25,12 @@ const textMessage = (
   ...overrides,
 });
 
-describe("parseInboundEmojis", () => {
+const normalizeTwentyOneEmoji = (): LineEmojiSegment[] =>
+  normalizeEmojiSegments("$".repeat(21), emojiSegments(21));
+
+describe(parseInboundEmojis, () => {
   it("returns an empty array when the message carries no emoji", () => {
-    expect(parseInboundEmojis(textMessage())).toEqual([]);
+    expect(parseInboundEmojis(textMessage())).toStrictEqual([]);
   });
 
   it("reads the position and identifiers of each emoji", () => {
@@ -40,7 +43,7 @@ describe("parseInboundEmojis", () => {
       })
     );
 
-    expect(emojis).toEqual([
+    expect(emojis).toStrictEqual([
       { emojiId: "001", index: 13, length: 6, productId: PRODUCT_ID },
       { emojiId: "002", index: 24, length: 7, productId: PRODUCT_ID },
     ]);
@@ -55,13 +58,13 @@ describe("parseInboundEmojis", () => {
         id: "msg-1",
         type: "text",
       } as never)
-    ).toEqual([]);
+    ).toStrictEqual([]);
   });
 
   it("returns an empty array when emojis is not an array", () => {
     expect(
       parseInboundEmojis(textMessage({ emojis: "(love)" as never }))
-    ).toEqual([]);
+    ).toStrictEqual([]);
   });
 
   it.each([
@@ -98,24 +101,24 @@ describe("parseInboundEmojis", () => {
       })
     );
 
-    expect(emojis).toEqual([
+    expect(emojis).toStrictEqual([
       { emojiId: "002", index: 24, length: 7, productId: PRODUCT_ID },
     ]);
   });
 });
 
-describe("normalizeEmojiSegments", () => {
+describe(normalizeEmojiSegments, () => {
   it("sorts segments by index", () => {
     const segments = normalizeEmojiSegments("a $ b $", [
       { emojiId: "002", index: 6, productId: PRODUCT_ID },
       { emojiId: "001", index: 2, productId: PRODUCT_ID },
     ]);
 
-    expect(segments.map((segment) => segment.index)).toEqual([2, 6]);
+    expect(segments.map((segment) => segment.index)).toStrictEqual([2, 6]);
   });
 
   it("accepts an empty list", () => {
-    expect(normalizeEmojiSegments("hi", [])).toEqual([]);
+    expect(normalizeEmojiSegments("hi", [])).toStrictEqual([]);
   });
 
   it.each([
@@ -141,7 +144,7 @@ describe("normalizeEmojiSegments", () => {
       normalizeEmojiSegments("Hello $", [
         { emojiId: "001", index: 0, productId: PRODUCT_ID },
       ])
-    ).toThrow(/must line up with a "\$"/);
+    ).toThrow(/must line up with a "\$"/u);
   });
 
   it("accepts the 20 emoji LINE allows in one message", () => {
@@ -151,10 +154,7 @@ describe("normalizeEmojiSegments", () => {
   });
 
   it("rejects more than 20 emoji in one message", () => {
-    const attempt = () =>
-      normalizeEmojiSegments("$".repeat(21), emojiSegments(21));
-
-    expect(attempt).toThrow(ValidationError);
-    expect(attempt).toThrow(/at most 20 emoji/);
+    expect(normalizeTwentyOneEmoji).toThrow(ValidationError);
+    expect(normalizeTwentyOneEmoji).toThrow(/at most 20 emoji/u);
   });
 });

@@ -8,7 +8,7 @@ import {
   sourceIdFrom,
 } from "../../src/lib/thread-id.js";
 
-describe("encodeThreadId", () => {
+describe(encodeThreadId, () => {
   it("encodes a user thread ID", () => {
     const result = encodeThreadId("user", "ch-123", "u-abc");
     expect(result).toBe("line:ch-123:user:u-abc");
@@ -30,10 +30,10 @@ describe("encodeThreadId", () => {
   });
 });
 
-describe("decodeThreadId", () => {
+describe(decodeThreadId, () => {
   it("decodes a valid user thread ID", () => {
     const result = decodeThreadId("line:ch-123:user:u-abc");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-123",
       sourceId: "u-abc",
       sourceType: "user",
@@ -42,7 +42,7 @@ describe("decodeThreadId", () => {
 
   it("decodes a valid group thread ID", () => {
     const result = decodeThreadId("line:ch-456:group:g-xyz");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-456",
       sourceId: "g-xyz",
       sourceType: "group",
@@ -51,7 +51,7 @@ describe("decodeThreadId", () => {
 
   it("decodes a valid room thread ID", () => {
     const result = decodeThreadId("line:ch-789:room:r-111");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-789",
       sourceId: "r-111",
       sourceType: "room",
@@ -60,7 +60,7 @@ describe("decodeThreadId", () => {
 
   it("recovers sourceId containing colons", () => {
     const result = decodeThreadId("line:ch-1:user:u:with:colons");
-    expect(result).toEqual({
+    expect(result).toStrictEqual({
       channelId: "ch-1",
       sourceId: "u:with:colons",
       sourceType: "user",
@@ -75,25 +75,25 @@ describe("decodeThreadId", () => {
 
   it("throws when only prefix is present", () => {
     expect(() => decodeThreadId("line:")).toThrow(
-      /Invalid LINE thread ID format/
+      /Invalid LINE thread ID format/u
     );
   });
 
   it("throws when channelId is present but rest is incomplete", () => {
     expect(() => decodeThreadId("line:ch-123")).toThrow(
-      /Invalid LINE thread ID format/
+      /Invalid LINE thread ID format/u
     );
   });
 
   it("throws when sourceType is missing", () => {
     expect(() => decodeThreadId("line:ch-123:user")).toThrow(
-      /Missing sourceType and sourceId/
+      /Missing sourceType and sourceId/u
     );
   });
 
   it("throws on invalid sourceType", () => {
     expect(() => decodeThreadId("line:ch-123:unknown:u-abc")).toThrow(
-      /Invalid source type in thread ID/
+      /Invalid source type in thread ID/u
     );
   });
 
@@ -106,7 +106,7 @@ describe("decodeThreadId", () => {
     (threadId) => {
       expect(() => decodeThreadId(threadId)).toThrow(ValidationError);
       expect(() => decodeThreadId(threadId)).toThrow(
-        /Invalid LINE thread ID format/
+        /Invalid LINE thread ID format/u
       );
     }
   );
@@ -126,33 +126,33 @@ describe("decodeThreadId", () => {
   });
 });
 
-describe("isDM", () => {
+describe(isDM, () => {
   it("returns true for user thread ID", () => {
-    expect(isDM("line:ch-123:user:u-abc")).toBe(true);
+    expect(isDM("line:ch-123:user:u-abc")).toBeTruthy();
   });
 
   it("returns false for group thread ID", () => {
-    expect(isDM("line:ch-123:group:g-xyz")).toBe(false);
+    expect(isDM("line:ch-123:group:g-xyz")).toBeFalsy();
   });
 
   it("returns false for room thread ID", () => {
-    expect(isDM("line:ch-123:room:r-111")).toBe(false);
+    expect(isDM("line:ch-123:room:r-111")).toBeFalsy();
   });
 
   it("returns false for malformed thread ID", () => {
-    expect(isDM("not-a-thread-id")).toBe(false);
+    expect(isDM("not-a-thread-id")).toBeFalsy();
   });
 
   it("returns false for empty string", () => {
-    expect(isDM("")).toBe(false);
+    expect(isDM("")).toBeFalsy();
   });
 
   it("returns false for a user thread ID with an empty source ID", () => {
-    expect(isDM("line:ch-123:user:")).toBe(false);
+    expect(isDM("line:ch-123:user:")).toBeFalsy();
   });
 });
 
-describe("sourceIdFrom", () => {
+describe(sourceIdFrom, () => {
   it.each([
     ["a user", { type: "user" as const, userId: "u-1" }, "u-1"],
     ["a group", { groupId: "g-1", type: "group" as const }, "g-1"],

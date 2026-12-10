@@ -43,6 +43,7 @@ import { parseInboundMedia } from "./lib/media.js";
 import { parseInboundMentions } from "./lib/mentions.js";
 import {
   hasMentionSubstitution,
+  isLineUserId,
   MAX_MESSAGES_PER_REQUEST,
   toBatchLineMessages,
   toLineMessages,
@@ -88,6 +89,19 @@ export { LineFormatConverter } from "./lib/format-converter.js";
  * exports.
  */
 type LineAttachment = Attachment & { fetchMetadata?: Record<string, string> };
+
+/**
+ * The fields of the Chat SDK's `UserInfo`, which `chat` only exports from
+ * 4.27.0 on.
+ */
+interface LineUserInfo {
+  avatarUrl?: string;
+  email?: string;
+  fullName: string;
+  isBot: boolean;
+  userId: string;
+  userName: string;
+}
 
 interface LineMessageDeletedInput {
   adapter: Adapter;
@@ -497,6 +511,48 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
   decodeThreadId(threadId: string): LineThreadId {
     return decodeThreadId(threadId);
+  }
+
+  /**
+   * Returns the thread ID of the 1:1 chat with a LINE user, for a message the
+   * bot sends first. LINE only delivers it to a user who has added the bot as
+   * a friend and not blocked it.
+   */
+  async openDM(userId: string): Promise<string> {
+    if (!isLineUserId(userId)) {
+      throw new ValidationError(
+        "line",
+        `Invalid LINE user ID: ${userId}. Use the userId values from webhook events.`
+      );
+    }
+    if (!this.channelId) {
+      const botInfo = await this.callLine(() => this.client.getBotInfo());
+      this.channelId = botInfo.userId;
+    }
+    return encodeThreadId("user", this.channelId, userId);
+  }
+
+  /**
+   * Looks up a LINE user's profile. Returns null when LINE will not share it:
+   * the user has not added the bot as a friend, has blocked it, or has not
+   * consented.
+   */
+  async getUser(userId: string): Promise<LineUserInfo | null> {
+    try {
+      const profile = await this.callLine(() => this.client.getProfile(userId));
+      return {
+        avatarUrl: profile.pictureUrl,
+        fullName: profile.displayName,
+        isBot: false,
+        userId: profile.userId,
+        userName: profile.userId,
+      };
+    } catch (error) {
+      if (error instanceof ResourceNotFoundError) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async handleWebhook(

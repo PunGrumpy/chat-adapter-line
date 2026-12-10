@@ -138,6 +138,32 @@ bot.onSubscribedMessage(async (thread, message) => {
 });
 ```
 
+#### Messaging a user first
+
+`openDM(userId)` returns the thread ID of the 1:1 chat with a LINE user, so the bot can write first, such as a reminder from a cron job:
+
+```typescript
+const threadId = await bot.getAdapter("line").openDM(userId);
+await bot.thread(threadId).post("Your order has shipped");
+```
+
+`bot.thread()` needs `chat` 4.27.0 or later. On earlier versions, post with `bot.channel(threadId).post()`, since each LINE chat is its own channel.
+
+Call the adapter, not `bot.openDM()`. The Chat SDK picks an adapter from the user ID's format and does not recognize LINE user IDs, so `bot.openDM()` and `bot.getUser()` throw a `ChatError` with code `UNKNOWN_USER_ID_FORMAT`.
+
+The message goes out over the Push API, so it counts against the monthly quota. LINE delivers it only to a user who has added the bot as a friend and not blocked it. `openDM` throws a `ValidationError` for an ID that is not a LINE user ID, such as a group ID. If the adapter has not learned the bot's own ID yet, `openDM` fetches it from LINE first.
+
+#### Looking up a user
+
+`bot.getAdapter("line").getUser(userId)` returns the user's LINE profile:
+
+- `fullName` is the LINE display name.
+- `avatarUrl` is the profile picture, unset when the user has none.
+- `userId` and `userName` are both the user ID, because LINE has no handle. `userName` matches `message.author.userName`.
+- `isBot` is `false`. There is no `email`, because LINE does not share one.
+
+It returns `null` when LINE will not share the profile: the user has not added the bot as a friend, has blocked it, or has not consented. See [Get profile](https://developers.line.biz/en/reference/messaging-api/#get-profile). Other errors from LINE throw as listed under [Errors from LINE](#errors-from-line), so a rate limit throws `AdapterRateLimitError`. It works on any `chat` version, because you call it on the adapter directly.
+
 ### Typing indicator
 
 `thread.startTyping()` shows LINE's loading animation in a 1:1 chat for up to 20 seconds, or until the bot's next message arrives. LINE has no typing indicator in groups or rooms, so the call does nothing there. The call returns without waiting for LINE, so your handler starts its real work at once. The bot's next message waits for the request, so the animation never reappears after the reply. A failed request is logged at debug level and never throws. While `thread.post()` collects a stream, the adapter renews the animation until the stream ends.

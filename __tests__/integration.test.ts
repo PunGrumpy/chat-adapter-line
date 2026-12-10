@@ -72,6 +72,7 @@ const CHANNEL_SECRET = "test-secret";
 const BOT_USER_ID = "Ubot00000000000000000000000000000";
 const GROUP_ID = "Cgroup0000000000000000000000000000";
 const SENDER_ID = "Usender000000000000000000000000000";
+const DM_USER_ID = "U1234567890abcdef1234567890abcdef";
 const BOT_MENTION = "@linebot";
 
 const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
@@ -91,6 +92,7 @@ const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
 const FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES = { major: 4, minor: 37 };
 const FIRST_CHAT_VERSION_WITH_READ_RECEIPTS = { major: 4, minor: 38 };
+const FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP = { major: 4, minor: 27 };
 
 const chatKeepsThreadHistory = (): boolean =>
   installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_HISTORY);
@@ -282,6 +284,14 @@ const markAsRead = async (
   await readable.markAsRead?.(messageId);
 };
 
+/**
+ * `chat` 4.17.0 has no `Chat.thread`, so the method is declared here and
+ * joined to whichever `Chat` the installed `chat` exports.
+ */
+type ChatWithThreadLookup = ReturnType<typeof createBot> & {
+  thread?: (threadId: string) => Thread;
+};
+
 const sign = (body: string, secret: string): string =>
   crypto.createHmac("SHA256", secret).update(body).digest("base64");
 
@@ -405,6 +415,42 @@ describe("LINE adapter inside a real Chat", () => {
       messages: [{ text: "second", type: "text" }],
       to: GROUP_ID,
     });
+  });
+
+  describe("openDM", () => {
+    beforeEach(async () => {
+      // A webhook initializes Chat on its own; a bot that only sends gets no
+      // webhook, so it connects the state adapter itself.
+      await bot.initialize();
+    });
+
+    const expectPushedReminder = (): void => {
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "reminder", type: "text" }],
+        to: DM_USER_ID,
+      });
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+    };
+
+    it("pushes a message the bot sends first to the channel openDM names", async () => {
+      const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
+
+      await bot.channel(threadId).post("reminder");
+
+      expectPushedReminder();
+    });
+
+    it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP))(
+      "pushes a message the bot sends first to the thread openDM returns",
+      async () => {
+        const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
+        const chat: ChatWithThreadLookup = bot;
+
+        await chat.thread?.(threadId).post("reminder");
+
+        expectPushedReminder();
+      }
+    );
   });
 
   it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_CONCURRENCY))(

@@ -3528,6 +3528,130 @@ describe("LineAdapter", () => {
     });
   });
 
+  describe("openDM", () => {
+    const USER_ID = "U1234567890abcdef1234567890abcdef";
+
+    const initialize = (): Promise<void> =>
+      adapter.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+      } as never);
+
+    it("returns the DM thread ID for the user", async () => {
+      await initialize();
+
+      const threadId = await adapter.openDM(USER_ID);
+
+      expect(threadId).toBe(`line:bot-123:user:${USER_ID}`);
+      expect(adapter.decodeThreadId(threadId)).toMatchObject({
+        sourceId: USER_ID,
+        sourceType: "user",
+      });
+      expect(adapter.isDM(threadId)).toBe(true);
+    });
+
+    it("fetches the bot's ID once when the adapter has not seen it yet", async () => {
+      const first = await adapter.openDM(USER_ID);
+      const second = await adapter.openDM(USER_ID);
+
+      expect(first).toBe(`line:bot-123:user:${USER_ID}`);
+      expect(second).toBe(first);
+      expect(mocks.getBotInfo).toHaveBeenCalledOnce();
+    });
+
+    it("passes on a rate limit from fetching the bot's ID", async () => {
+      mocks.getBotInfo.mockRejectedValueOnce(makeRateLimitError());
+
+      await expect(adapter.openDM(USER_ID)).rejects.toBeInstanceOf(
+        AdapterRateLimitError
+      );
+    });
+
+    it.each(["C1234567890abcdef1234567890abcdef", "", "u-123"])(
+      "rejects %j, which is not a LINE user ID, without calling LINE",
+      async (userId) => {
+        await expect(adapter.openDM(userId)).rejects.toBeInstanceOf(
+          ValidationError
+        );
+        expect(mocks.getBotInfo).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("getUser", () => {
+    const USER_ID = "U1234567890abcdef1234567890abcdef";
+
+    it("returns the user's LINE display name and picture", async () => {
+      mocks.getProfile.mockResolvedValueOnce({
+        displayName: "Alice",
+        pictureUrl: "https://profile.line-scdn.net/alice",
+        userId: USER_ID,
+      });
+
+      await expect(adapter.getUser(USER_ID)).resolves.toEqual({
+        avatarUrl: "https://profile.line-scdn.net/alice",
+        fullName: "Alice",
+        isBot: false,
+        userId: USER_ID,
+        userName: USER_ID,
+      });
+      expect(mocks.getProfile).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it("leaves the avatar unset for a user with no profile picture", async () => {
+      mocks.getProfile.mockResolvedValueOnce({
+        displayName: "Bob",
+        userId: USER_ID,
+      });
+
+      const user = await adapter.getUser(USER_ID);
+
+      expect(user?.fullName).toBe("Bob");
+      expect(user?.avatarUrl).toBeUndefined();
+    });
+
+    it("returns null when LINE will not share the profile", async () => {
+      mocks.getProfile.mockRejectedValueOnce(
+        makeLineError(404, { message: "Not found" })
+      );
+
+      await expect(adapter.getUser(USER_ID)).resolves.toBeNull();
+    });
+
+    it.each([
+      { error: () => makeRateLimitError(), errorClass: AdapterRateLimitError },
+      {
+        error: () => makeLineError(400, { message: "Invalid userId" }),
+        errorClass: ValidationError,
+      },
+    ])(
+      "passes on $errorClass.name instead of returning null",
+      async ({ error, errorClass }) => {
+        mocks.getProfile.mockRejectedValueOnce(error());
+
+        await expect(adapter.getUser(USER_ID)).rejects.toBeInstanceOf(
+          errorClass
+        );
+      }
+    );
+
+    it("asks LINE every time, so a renamed user shows the new name", async () => {
+      mocks.getProfile
+        .mockResolvedValueOnce({ displayName: "Alice", userId: USER_ID })
+        .mockResolvedValueOnce({ displayName: "Alicia", userId: USER_ID });
+
+      const before = await adapter.getUser(USER_ID);
+      const after = await adapter.getUser(USER_ID);
+
+      expect(before?.fullName).toBe("Alice");
+      expect(after?.fullName).toBe("Alicia");
+    });
+  });
+
   describe("getLineClient / getClient", () => {
     it("returns the underlying LINE client", () => {
       const client = adapter.getLineClient();

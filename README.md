@@ -323,6 +323,8 @@ bot.onAction("delivery-day", async (event) => {
 });
 ```
 
+A rich menu switch action arrives at `bot.onAction()` like any other postback, with its `data` as `event.actionId`. To read the result, cast `event.raw` to `LinePostbackEvent`. Its `postback.params` holds the switch's `status`: `SUCCESS`, `RICHMENU_ALIAS_ID_NOTFOUND`, `RICHMENU_NOTFOUND`, or `FAILED`. When the switch worked, it also holds `newRichMenuAliasId`.
+
 ### Generative UI with json-render
 
 [`@json-render/chat`](https://vercel.com/changelog/json-render-and-chat-sdk-agents) turns a model's JSON spec into a Chat SDK card, and the adapter sends that card as a Flex Message. json-render needs `chat` 4.43.0 or later. Titles, subtitles, images, text, fields, dividers, tables, charts, and buttons all render in the bubble. A table becomes a grid of rows, and a chart becomes its title over a table of its values, because LINE has no chart component. A link button opens its URL, and a button marked `disabled` is left out, because LINE has no disabled state.

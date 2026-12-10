@@ -839,6 +839,30 @@ describe("LineAdapter", () => {
       });
     });
 
+    it("passes a rich menu switch's result through on the raw event", async () => {
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makePostbackEvent({
+              postback: {
+                data: "richmenu-changed-to-b",
+                params: {
+                  newRichMenuAliasId: "richmenu-alias-b",
+                  status: "SUCCESS",
+                },
+              },
+            }),
+          ],
+        })
+      );
+
+      const [[actionEvent]] = mockChat.processAction.mock.calls;
+      expect(actionEvent.actionId).toBe("richmenu-changed-to-b");
+      const { raw }: { raw: LinePostbackEvent } = actionEvent;
+      expect(raw.postback.params?.status).toBe("SUCCESS");
+    });
+
     it("dispatches postback without value as action without value", async () => {
       await adapter.handleWebhook(
         signedRequest({

@@ -182,9 +182,17 @@ export interface LinePostbackEvent {
   postback: {
     data: string;
     params?: {
+      /** Sent by a datetime picker action. */
       date?: string;
       time?: string;
       datetime?: string;
+      /** Sent by a rich menu switch action. Absent when the switch failed. */
+      newRichMenuAliasId?: string;
+      status?:
+        | "SUCCESS"
+        | "RICHMENU_ALIAS_ID_NOTFOUND"
+        | "RICHMENU_NOTFOUND"
+        | "FAILED";
     };
   };
   timestamp: number;

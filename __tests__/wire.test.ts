@@ -409,6 +409,47 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     });
   });
 
+  describe("getUser", () => {
+    it("reads the user's profile from LINE", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({
+          displayName: "Alice",
+          language: "en",
+          pictureUrl: "https://profile.line-scdn.net/alice",
+          statusMessage: "Hello",
+          userId: USER_ID,
+        })
+      );
+
+      const user = await adapter.getUser(USER_ID);
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        method: "GET",
+        url: `https://api.line.me/v2/bot/profile/${USER_ID}`,
+      });
+      expect(requests[0]?.headers.get("authorization")).toBe(
+        `Bearer ${CHANNEL_ACCESS_TOKEN}`
+      );
+      expect(user).toEqual({
+        avatarUrl: "https://profile.line-scdn.net/alice",
+        fullName: "Alice",
+        isBot: false,
+        userId: USER_ID,
+        userName: USER_ID,
+      });
+    });
+
+    it("returns null when LINE answers 404 for the profile", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: "Not found" }, 404)
+      );
+
+      await expect(adapter.getUser(USER_ID)).resolves.toBeNull();
+    });
+  });
+
   describe("markAsRead", () => {
     beforeEach(async () => {
       await adapter.handleWebhook(

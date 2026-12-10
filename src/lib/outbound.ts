@@ -22,6 +22,9 @@ const AGGREGATION_UNIT_PATTERN = /^[a-zA-Z0-9_]{1,30}$/;
 
 const LINE_USER_ID_PATTERN = /^U[0-9a-f]{32}$/;
 
+export const isLineUserId = (value: unknown): value is string =>
+  typeof value === "string" && LINE_USER_ID_PATTERN.test(value);
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -293,7 +296,7 @@ export const validateMulticastRecipients = (userIds: string[]): void => {
   }
 
   for (const userId of userIds) {
-    if (typeof userId !== "string" || !LINE_USER_ID_PATTERN.test(userId)) {
+    if (!isLineUserId(userId)) {
       throw new ValidationError(
         "line",
         `Invalid LINE user ID: ${String(userId)}. Use the userId values from webhook events.`

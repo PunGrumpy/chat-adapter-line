@@ -82,7 +82,7 @@ Then connect LINE to the route:
 
 LINE does not bill Reply API calls, but each Push API call counts against the channel's monthly message quota. That quota varies by plan and by country or region. When the quota is used up, LINE answers a push with 429 and the adapter throws `AdapterRateLimitError`. Its message ends with LINE's reason, `You have reached your monthly limit.`, and `error.cause` is the LINE SDK's `HTTPFetchError`.
 
-When your bot answers an inbound message, the adapter sends the reply through the Reply API. LINE gives each event its own reply token, which works once and expires within a minute, so the adapter keeps every unused token for a conversation and spends them oldest first. Three messages that arrive together can get three free replies. Once the tokens are used up or expired, sends use the Push API. You don't need to change any adapter code.
+When your bot answers an inbound message, the adapter sends the reply through the Reply API. LINE gives each event its own reply token, which works once and expires within a minute, so the adapter keeps every unused token for a conversation and spends the newest first, since it has the most time left. Three messages that arrive together can get three free replies. Once the tokens are used up or expired, sends use the Push API. You don't need to change any adapter code.
 
 ### Streaming replies
 

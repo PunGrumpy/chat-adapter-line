@@ -57,7 +57,7 @@
   "devDependencies": {
     "@changesets/cli": "^2.30.0",
     "@chat-adapter/state-memory": "4.43.0",
-    "@types/node": "^25.5.2",
+    "@types/node": "^26.6.11",
     "chat": "^4.43.0",
     "oxfmt": "^0.43.0",
     "oxlint": "^1.58.0",

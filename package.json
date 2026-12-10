@@ -75,7 +75,6 @@
     }
   },
   "overrides": {
-    "tinypool": "2.1.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
   },
   "engines": {

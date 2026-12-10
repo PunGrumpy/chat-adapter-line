@@ -4,6 +4,9 @@ import crypto from "node:crypto";
 import {
   AdapterError,
   AdapterRateLimitError,
+  AuthenticationError,
+  PermissionError,
+  ResourceNotFoundError,
   ValidationError,
 } from "@chat-adapter/shared";
 import { HTTPFetchError, LineBotClient } from "@line/bot-sdk";
@@ -164,6 +167,34 @@ const parseLineErrorMessage = (body: string): string | undefined => {
   return undefined;
 };
 
+const describeLineErrorDetail = (detail: unknown): string | undefined => {
+  if (!isRecord(detail) || !isNonEmptyString(detail.message)) {
+    return undefined;
+  }
+  return isNonEmptyString(detail.property)
+    ? `${detail.property}: ${detail.message}`
+    : detail.message;
+};
+
+const describeLineError = (body: string): string | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || !isNonEmptyString(parsed.message)) {
+    return undefined;
+  }
+  const details = Array.isArray(parsed.details)
+    ? parsed.details
+        .map(describeLineErrorDetail)
+        .filter((detail) => detail !== undefined)
+        .join("; ")
+    : "";
+  return details === "" ? parsed.message : `${parsed.message} (${details})`;
+};
+
 const INVALID_REPLY_TOKEN_MESSAGE = "Invalid reply token";
 
 const isInvalidReplyTokenError = (error: unknown): boolean =>
@@ -191,6 +222,50 @@ const toRateLimitError = (
   }
   rateLimit.cause = error;
   return rateLimit;
+};
+
+interface LineResource {
+  id?: string;
+  type: string;
+}
+
+const UNNAMED_RESOURCE: LineResource = { type: "LINE resource" };
+
+const LINE_STATUS_ERRORS: ReadonlyMap<
+  number,
+  (resource: LineResource) => AdapterError
+> = new Map<number, (resource: LineResource) => AdapterError>([
+  [400, () => new ValidationError("line", "LINE rejected the request")],
+  [401, () => new AuthenticationError("line")],
+  [403, () => new PermissionError("line", "call this LINE API")],
+  [
+    404,
+    (resource) => new ResourceNotFoundError("line", resource.type, resource.id),
+  ],
+]);
+
+const toAdapterError = (
+  error: unknown,
+  resource: LineResource = UNNAMED_RESOURCE
+): unknown => {
+  const rateLimit = toRateLimitError(error);
+  if (rateLimit) {
+    return rateLimit;
+  }
+  if (!(error instanceof HTTPFetchError)) {
+    return error;
+  }
+  const build = LINE_STATUS_ERRORS.get(error.status);
+  if (!build) {
+    return error;
+  }
+  const mapped = build(resource);
+  const reason = describeLineError(error.body);
+  if (reason !== undefined) {
+    mapped.message = `${mapped.message}: ${reason}`;
+  }
+  mapped.cause = error;
+  return mapped;
 };
 
 const VERIFICATION_REPLY_TOKEN_PATTERN = /^(0+|f+)$/i;
@@ -700,8 +775,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     messageId: string,
     kind: Attachment["type"]
   ): Promise<Buffer> {
-    const { body, httpResponse } = await this.callLine(() =>
-      this.client.getMessageContentWithHttpInfo(messageId)
+    const { body, httpResponse } = await this.callLine(
+      () => this.client.getMessageContentWithHttpInfo(messageId),
+      { id: messageId, type: `${kind} content` }
     );
     if (httpResponse.status === CONTENT_PREPARING_STATUS) {
       throw new AdapterError(
@@ -846,7 +922,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       }
 
       if (!isInvalidReplyTokenError(error)) {
-        throw error;
+        throw toAdapterError(error);
       }
 
       this.logger.warn("Reply token rejected, falling back to push", {
@@ -897,11 +973,14 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     );
   }
 
-  private async callLine<T>(fn: () => Promise<T>): Promise<T> {
+  private async callLine<T>(
+    fn: () => Promise<T>,
+    resource?: LineResource
+  ): Promise<T> {
     try {
       return await fn();
     } catch (error) {
-      throw toRateLimitError(error) ?? error;
+      throw toAdapterError(error, resource);
     }
   }
 

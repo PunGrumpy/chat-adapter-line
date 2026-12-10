@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 
-import { AdapterError, AdapterRateLimitError } from "@chat-adapter/shared";
+import {
+  AdapterError,
+  AdapterRateLimitError,
+  AuthenticationError,
+  PermissionError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "@chat-adapter/shared";
 import { HTTPFetchError } from "@line/bot-sdk";
 import type { Message } from "chat";
 import {
@@ -267,6 +274,52 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     expect((rejection as AdapterRateLimitError).retryAfter).toBe(30);
   });
 
+  it.each([
+    {
+      code: "VALIDATION_ERROR",
+      errorClass: ValidationError,
+      reason: "The request body has 1 error(s)",
+      status: 400,
+    },
+    {
+      code: "AUTH_FAILED",
+      errorClass: AuthenticationError,
+      reason:
+        "Authentication failed due to the following reason: invalid token.",
+      status: 401,
+    },
+    {
+      code: "PERMISSION_DENIED",
+      errorClass: PermissionError,
+      reason: "Access to this API is not available for your account",
+      status: 403,
+    },
+    {
+      code: "NOT_FOUND",
+      errorClass: ResourceNotFoundError,
+      reason: "Not found",
+      status: 404,
+    },
+  ])(
+    "turns a $status from LINE into $errorClass.name with LINE's reason",
+    async ({ code, errorClass, reason, status }) => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: reason }, status)
+      );
+
+      const rejection: unknown = await adapter
+        .postMessage(THREAD_ID, "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(errorClass);
+      const mapped = rejection as AdapterError;
+      expect(mapped).toMatchObject({ adapter: "line", code });
+      expect(mapped.message.endsWith(`: ${reason}`)).toBe(true);
+      expect(mapped.cause).toBeInstanceOf(HTTPFetchError);
+      expect((mapped.cause as HTTPFetchError).status).toBe(status);
+    }
+  );
+
   it("broadcasts with the retry key and returns LINE's request ID", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({}, 200, { "x-line-request-id": "req-1" })
@@ -341,6 +394,23 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
         url: "https://api-data.line.me/v2/bot/message/img1/content",
       });
       expect(data).toStrictEqual(bytes);
+    });
+
+    it("names the media LINE cannot find", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: "Not found" }, 404)
+      );
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ResourceNotFoundError);
+      expect(rejection).toMatchObject({
+        resourceId: "img1",
+        resourceType: "image content",
+      });
     });
 
     it("reports CONTENT_NOT_READY while LINE still prepares the file", async () => {

@@ -7,6 +7,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   AdapterError,
   AdapterRateLimitError,
+  AuthenticationError,
+  PermissionError,
+  ResourceNotFoundError,
   ValidationError,
 } from "@chat-adapter/shared";
 import { LineBotClient } from "@line/bot-sdk";
@@ -273,6 +276,13 @@ const makeRateLimitError = (
     headers
   );
 };
+
+const makeLineError = (status: number, body?: Record<string, unknown>): Error =>
+  new mocks.HTTPFetchError(
+    `${status} - LINE error`,
+    status,
+    body === undefined ? "" : JSON.stringify(body)
+  );
 
 const acceptedResponse = (requestId?: string) => ({
   body: {},
@@ -2284,7 +2294,7 @@ describe("LineAdapter", () => {
 
       await expect(
         adapter.postMessage("line:bot-123:user:u-123", "Hello")
-      ).rejects.toThrow("400");
+      ).rejects.toBeInstanceOf(ValidationError);
 
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
@@ -2534,6 +2544,160 @@ describe("LineAdapter", () => {
 
       expect(mocks.replyMessage).toHaveBeenCalledOnce();
       expect(mocks.pushMessage).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("LINE errors", () => {
+    beforeEach(async () => {
+      await adapter.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+        processAction: vi.fn(),
+        processMessage: vi.fn(),
+      } as never);
+    });
+
+    it.each([
+      {
+        code: "VALIDATION_ERROR",
+        errorClass: ValidationError,
+        reason: "The request body has 1 error(s)",
+        status: 400,
+      },
+      {
+        code: "AUTH_FAILED",
+        errorClass: AuthenticationError,
+        reason:
+          "Authentication failed. Confirm that the access token in the authorization header is valid.",
+        status: 401,
+      },
+      {
+        code: "PERMISSION_DENIED",
+        errorClass: PermissionError,
+        reason: "Access to this API is not available for your account",
+        status: 403,
+      },
+      {
+        code: "NOT_FOUND",
+        errorClass: ResourceNotFoundError,
+        reason: "Not found",
+        status: 404,
+      },
+    ])(
+      "turns a $status into $errorClass.name with LINE's reason",
+      async ({ code, errorClass, reason, status }) => {
+        const failure = makeLineError(status, { message: reason });
+        mocks.pushMessage.mockRejectedValueOnce(failure);
+
+        const rejection: unknown = await adapter
+          .postMessage("line:bot-123:user:u-123", "Hello")
+          .catch((error: unknown) => error);
+
+        expect(rejection).toBeInstanceOf(errorClass);
+        expect(rejection).toMatchObject({
+          adapter: "line",
+          cause: failure,
+          code,
+        });
+        expect((rejection as Error).message.endsWith(`: ${reason}`)).toBe(true);
+      }
+    );
+
+    it("names each field LINE flagged in a 400", async () => {
+      mocks.pushMessage.mockRejectedValueOnce(
+        makeLineError(400, {
+          details: [
+            { message: "May not be empty", property: "messages[0].text" },
+            {
+              message:
+                "Must be one of the following values: [text, image, video, audio, location, sticker, template, imagemap]",
+              property: "messages[1].type",
+            },
+          ],
+          message: "The request body has 2 error(s)",
+        })
+      );
+
+      const rejection: unknown = await adapter
+        .postMessage("line:bot-123:user:u-123", "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ValidationError);
+      const { message } = rejection as ValidationError;
+      expect(message).toContain("The request body has 2 error(s)");
+      expect(message).toContain("messages[0].text: May not be empty");
+      expect(message).toContain("messages[1].type: Must be one of");
+    });
+
+    it("keeps the class's own message when LINE sends no reason", async () => {
+      mocks.pushMessage.mockRejectedValueOnce(makeLineError(401));
+
+      const rejection: unknown = await adapter
+        .postMessage("line:bot-123:user:u-123", "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(AuthenticationError);
+      expect((rejection as AuthenticationError).message).toBe(
+        "Authentication failed for line"
+      );
+    });
+
+    it("passes any other status through untouched", async () => {
+      const failure = makeLineError(500, { message: "Internal error" });
+      mocks.pushMessage.mockRejectedValueOnce(failure);
+
+      const promise = adapter.postMessage("line:bot-123:user:u-123", "Hello");
+
+      await expect(promise).rejects.toBe(failure);
+    });
+
+    it("says which media could not be found", async () => {
+      mocks.getMessageContentWithHttpInfo.mockRejectedValueOnce(
+        makeLineError(404, { message: "not found" })
+      );
+      const event = makeEvent({
+        message: { id: "img-404", type: "image" },
+      } as never);
+      const [attachment] = adapter.parseMessage(event).attachments;
+
+      const promise = attachment.fetchData?.();
+
+      await expect(promise).rejects.toBeInstanceOf(ResourceNotFoundError);
+      await expect(promise).rejects.toMatchObject({
+        resourceId: "img-404",
+        resourceType: "image content",
+      });
+    });
+
+    it("maps a refused broadcast to PermissionError", async () => {
+      mocks.broadcastWithHttpInfo.mockRejectedValueOnce(
+        makeLineError(403, {
+          message: "Access to this API is not available for your account",
+        })
+      );
+
+      await expect(adapter.broadcastMessages("hi")).rejects.toBeInstanceOf(
+        PermissionError
+      );
+    });
+
+    it("still falls back to push when the reply token is rejected", async () => {
+      await seedReplyToken(adapter, { replyToken: "stale-reply-token" });
+      mocks.replyMessage.mockRejectedValueOnce(makeReplyTokenError());
+      mocks.pushMessage.mockResolvedValueOnce({
+        sentMessages: [{ id: "pushed-1" }],
+      });
+
+      const result = await adapter.postMessage(
+        "line:bot-123:user:u-123",
+        "Hello"
+      );
+
+      expect(result.id).toBe("pushed-1");
     });
   });
 
@@ -2919,6 +3083,17 @@ describe("LineAdapter", () => {
       expect(result.isDM).toBe(false);
       expect(result.channelName).toBe("My Group");
       expect(result.metadata).toEqual({ groupName: "My Group" });
+    });
+
+    it("degrades a user thread LINE cannot find instead of throwing", async () => {
+      mocks.getProfile.mockRejectedValueOnce(
+        makeLineError(404, { message: "Not found" })
+      );
+
+      const result = await adapter.fetchThread("line:bot-123:user:u-404");
+
+      expect(result.isDM).toBe(true);
+      expect(result.metadata).toEqual({});
     });
 
     it("handles group fetch failure gracefully", async () => {

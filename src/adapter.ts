@@ -936,7 +936,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
     if (messages.length === 0) {
       this.logger.debug("Stream produced no content, skipping send");
-      return this.buildEmptyRawMessage(threadId);
+      return this.buildRawMessage({}, "", threadId);
     }
 
     const result = await this.sendInBatches(threadId, sourceId, messages);
@@ -1009,23 +1009,6 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         timestamp: Date.now(),
         type: "message",
         webhookEventId: messageId,
-      },
-      threadId,
-    };
-  }
-
-  private buildEmptyRawMessage(threadId: string): RawMessage<LineEvent> {
-    return {
-      id: "",
-      raw: {
-        deliveryContext: { isRedelivery: false },
-        message: { id: "", text: "", type: "text" },
-        mode: "active",
-        replyToken: "",
-        source: { type: "user", userId: "" },
-        timestamp: Date.now(),
-        type: "message",
-        webhookEventId: "",
       },
       threadId,
     };

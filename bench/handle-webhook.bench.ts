@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-import { bench, describe } from "vite-plus/test";
+import { test, describe } from "vite-plus/test";
 
 import { LineAdapter } from "../src/adapter.js";
 
@@ -43,19 +43,25 @@ const makeRequest = (signature: string): Request =>
   });
 
 describe("handleWebhook", () => {
-  bench("rejects invalid signature", async () => {
-    const response = await adapter.handleWebhook(
-      makeRequest(INVALID_SIGNATURE)
-    );
-    if (response.status !== 401) {
-      throw new Error(`Unexpected status: ${response.status}`);
-    }
+  test("rejects invalid signature", async ({ bench }) => {
+    await bench("rejects invalid signature", async () => {
+      const response = await adapter.handleWebhook(
+        makeRequest(INVALID_SIGNATURE)
+      );
+      if (response.status !== 401) {
+        throw new Error(`Unexpected status: ${response.status}`);
+      }
+    }).run();
   });
 
-  bench("valid signature and JSON parsing", async () => {
-    const response = await adapter.handleWebhook(makeRequest(VALID_SIGNATURE));
-    if (response.status !== 200) {
-      throw new Error(`Unexpected status: ${response.status}`);
-    }
+  test("valid signature and JSON parsing", async ({ bench }) => {
+    await bench("valid signature and JSON parsing", async () => {
+      const response = await adapter.handleWebhook(
+        makeRequest(VALID_SIGNATURE)
+      );
+      if (response.status !== 200) {
+        throw new Error(`Unexpected status: ${response.status}`);
+      }
+    }).run();
   });
 });

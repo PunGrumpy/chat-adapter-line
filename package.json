@@ -42,7 +42,7 @@
     "build": "vp pack",
     "test": "vp test",
     "benchmark": "vp test bench",
-    "benchmark:json": "vp test bench --outputJson bench/results.json",
+    "benchmark:json": "vp test bench --reporter=default --reporter=json --outputFile=bench/results.json",
     "lint": "ultracite check",
     "format": "ultracite fix",
     "typecheck": "tsc --noEmit",
@@ -63,8 +63,8 @@
     "oxlint": "^1.97.0",
     "typescript": "~5.9.3",
     "ultracite": "8.3.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@0.1.24",
-    "vite-plus": "0.1.24"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite-plus": "1.10.0"
   },
   "peerDependencies": {
     "chat": "^4.17.0"
@@ -76,8 +76,7 @@
   },
   "overrides": {
     "tinypool": "2.1.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@0.1.24",
-    "vitest": "npm:@voidzero-dev/vite-plus-test@0.1.24"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
   },
   "engines": {
     "node": ">=22"

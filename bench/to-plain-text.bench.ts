@@ -1,4 +1,4 @@
-import { bench, describe } from "vite-plus/test";
+import { test, describe } from "vite-plus/test";
 
 import { toPlainText } from "../src/lib/to-plain-text.js";
 
@@ -52,15 +52,21 @@ const LARGE_MARKDOWN = Array.from({ length: 120 }, (_, index) => {
   .trim();
 
 describe("toPlainText", () => {
-  bench("small markdown payload", () => {
-    toPlainText(SMALL_MARKDOWN);
+  test("small markdown payload", async ({ bench }) => {
+    await bench("small markdown payload", () => {
+      toPlainText(SMALL_MARKDOWN);
+    }).run();
   });
 
-  bench("medium markdown payload", () => {
-    toPlainText(MEDIUM_MARKDOWN);
+  test("medium markdown payload", async ({ bench }) => {
+    await bench("medium markdown payload", () => {
+      toPlainText(MEDIUM_MARKDOWN);
+    }).run();
   });
 
-  bench("large markdown payload", () => {
-    toPlainText(LARGE_MARKDOWN);
+  test("large markdown payload", async ({ bench }) => {
+    await bench("large markdown payload", () => {
+      toPlainText(LARGE_MARKDOWN);
+    }).run();
   });
 });

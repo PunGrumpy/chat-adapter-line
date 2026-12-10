@@ -1,4 +1,4 @@
-import { bench, describe } from "vite-plus/test";
+import { test, describe } from "vite-plus/test";
 
 import { decodeThreadId, encodeThreadId } from "../src/lib/thread-id.js";
 
@@ -9,19 +9,27 @@ const ENCODED_SIMPLE = encodeThreadId("user", CHANNEL_ID, SIMPLE_SOURCE_ID);
 const ENCODED_COMPLEX = encodeThreadId("group", CHANNEL_ID, COMPLEX_SOURCE_ID);
 
 describe("thread-id", () => {
-  bench("encode simple thread id", () => {
-    encodeThreadId("user", CHANNEL_ID, SIMPLE_SOURCE_ID);
+  test("encode simple thread id", async ({ bench }) => {
+    await bench("encode simple thread id", () => {
+      encodeThreadId("user", CHANNEL_ID, SIMPLE_SOURCE_ID);
+    }).run();
   });
 
-  bench("encode thread id with colon-rich source", () => {
-    encodeThreadId("group", CHANNEL_ID, COMPLEX_SOURCE_ID);
+  test("encode thread id with colon-rich source", async ({ bench }) => {
+    await bench("encode thread id with colon-rich source", () => {
+      encodeThreadId("group", CHANNEL_ID, COMPLEX_SOURCE_ID);
+    }).run();
   });
 
-  bench("decode simple thread id", () => {
-    decodeThreadId(ENCODED_SIMPLE);
+  test("decode simple thread id", async ({ bench }) => {
+    await bench("decode simple thread id", () => {
+      decodeThreadId(ENCODED_SIMPLE);
+    }).run();
   });
 
-  bench("decode colon-rich thread id", () => {
-    decodeThreadId(ENCODED_COMPLEX);
+  test("decode colon-rich thread id", async ({ bench }) => {
+    await bench("decode colon-rich thread id", () => {
+      decodeThreadId(ENCODED_COMPLEX);
+    }).run();
   });
 });

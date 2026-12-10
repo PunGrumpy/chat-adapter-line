@@ -30,8 +30,7 @@ import { ConsoleLogger, NotImplementedError } from "chat";
 import { parseInboundEmojis } from "./lib/emojis.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
-import { isNonEmptyString } from "./lib/guards.js";
-import { isRecord } from "./lib/is-record.js";
+import { isNonEmptyString, isRecord } from "./lib/guards.js";
 import { isLifecycleEvent, toLifecycleEvent } from "./lib/lifecycle-events.js";
 import { parseInboundLocation } from "./lib/locations.js";
 import { parseInboundMedia } from "./lib/media.js";
@@ -401,7 +400,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       if (event.deliveryContext?.isRedelivery) {
         continue;
       }
-      if (VERIFICATION_REPLY_TOKEN_PATTERN.test(event.replyToken)) {
+      if (isVerificationReplyToken(event.replyToken)) {
         continue;
       }
 
@@ -608,11 +607,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       typeof raw.message.quoteToken === "string"
         ? raw.message.quoteToken
         : undefined;
-    const quotedMessageId =
-      typeof raw.message.quotedMessageId === "string" &&
-      raw.message.quotedMessageId !== ""
-        ? raw.message.quotedMessageId
-        : undefined;
+    const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
+      ? raw.message.quotedMessageId
+      : undefined;
     const sticker = parseInboundSticker(raw.message);
     const location = parseInboundLocation(raw.message);
     const media = parseInboundMedia(raw.message);
@@ -937,7 +934,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
     if (messages.length === 0) {
       this.logger.debug("Stream produced no content, skipping send");
-      return this.buildEmptyRawMessage(threadId);
+      return this.buildRawMessage({}, "", threadId);
     }
 
     const result = await this.sendInBatches(threadId, sourceId, messages);
@@ -1010,23 +1007,6 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         timestamp: Date.now(),
         type: "message",
         webhookEventId: messageId,
-      },
-      threadId,
-    };
-  }
-
-  private buildEmptyRawMessage(threadId: string): RawMessage<LineEvent> {
-    return {
-      id: "",
-      raw: {
-        deliveryContext: { isRedelivery: false },
-        message: { id: "", text: "", type: "text" },
-        mode: "active",
-        replyToken: "",
-        source: { type: "user", userId: "" },
-        timestamp: Date.now(),
-        type: "message",
-        webhookEventId: "",
       },
       threadId,
     };

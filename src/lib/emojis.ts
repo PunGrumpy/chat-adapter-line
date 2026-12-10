@@ -6,8 +6,7 @@ import type {
   LineEmojiSegment,
   LineMessageEvent,
 } from "../types.js";
-import { isNonEmptyString, isNonNegativeInteger } from "./guards.js";
-import { isRecord } from "./is-record.js";
+import { isNonEmptyString, isNonNegativeInteger, isRecord } from "./guards.js";
 
 /** LINE stands one native emoji in for a single `$` in the text it sends. */
 export const EMOJI_PLACEHOLDER = "$";

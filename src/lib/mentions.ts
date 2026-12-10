@@ -6,7 +6,7 @@ import type {
   LineMentionSegment,
   LineMessageEvent,
 } from "../types.js";
-import { isRecord } from "./is-record.js";
+import { isRecord } from "./guards.js";
 
 export const parseInboundMentions = (
   message: LineMessageEvent["message"]

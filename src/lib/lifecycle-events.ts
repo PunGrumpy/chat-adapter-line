@@ -3,7 +3,7 @@ import type {
   LineLifecycleEvent,
   LineLifecycleRawEvent,
 } from "../types.js";
-import { isRecord } from "./is-record.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 
 const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "follow",
@@ -74,7 +74,7 @@ export const toLifecycleEvent = (
     lifecycle.userId = event.source.userId;
   }
 
-  if (typeof event.replyToken === "string" && event.replyToken !== "") {
+  if (isNonEmptyString(event.replyToken)) {
     lifecycle.replyToken = event.replyToken;
   }
 

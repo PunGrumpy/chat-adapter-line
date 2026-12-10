@@ -5,8 +5,7 @@ import { cardChildToFallbackText } from "chat";
 
 import { renderSdkEmoji } from "./emojis.js";
 import { lastGraphemeBoundary, truncateGraphemes } from "./graphemes.js";
-import { isNonEmptyString } from "./guards.js";
-import { isRecord } from "./is-record.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 import { readContentUrl } from "./media.js";
 
 const MAX_POSTBACK_DATA_LENGTH = 300;
@@ -244,31 +243,33 @@ const toChartGrid = (chart: ChartNode["chart"]): Grid => {
   };
 };
 
-const protocolOf = (url: string): string | undefined => {
+const parseUrl = (url: string): URL | undefined => {
   try {
-    return new URL(url).protocol;
+    return new URL(url);
   } catch {
     return undefined;
   }
 };
 
+// LINE requires UTF-8 percent-encoding, which `href` applies without
+// re-encoding escapes already present, and its limit counts the encoded form.
 const readLinkUrl = (url: string): string => {
-  const protocol = protocolOf(url);
-  if (protocol === undefined || !URI_ACTION_PROTOCOLS.has(protocol)) {
+  const parsed = parseUrl(url);
+  if (parsed === undefined || !URI_ACTION_PROTOCOLS.has(parsed.protocol)) {
     throw new ValidationError(
       "line",
       `Link button URL must use http, https, line, or tel, got ${url}`
     );
   }
 
-  if (url.length > MAX_URI_LENGTH) {
+  if (parsed.href.length > MAX_URI_LENGTH) {
     throw new ValidationError(
       "line",
-      `Link button URL must be at most ${MAX_URI_LENGTH} characters`
+      `Link button URL must be at most ${MAX_URI_LENGTH} characters once percent-encoded`
     );
   }
 
-  return url;
+  return parsed.href;
 };
 
 const toButtonStyle = (

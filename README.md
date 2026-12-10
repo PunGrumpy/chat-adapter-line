@@ -142,6 +142,14 @@ bot.onSubscribedMessage(async (thread, message) => {
 
 `thread.startTyping()` shows LINE's loading animation in a 1:1 chat for up to 20 seconds, or until the bot's next message arrives. LINE has no typing indicator in groups or rooms, so the call does nothing there. The call returns without waiting for LINE, so your handler starts its real work at once. The bot's next message waits for the request, so the animation never reappears after the reply. A failed request is logged at debug level and never throws. While `thread.post()` collects a stream, the adapter renews the animation until the stream ends.
 
+### Read receipts
+
+`await thread.markAsRead()` inside a handler marks the message the handler is running for as read, and `thread.markAsRead(message)` marks a given inbound message. Both need `chat` 4.38.0 or later. LINE marks that message and every earlier message in the chat as read, so marking the newest one is enough.
+
+It only has an effect when Chat is turned on in the LINE Official Account Manager's Response settings. With Chat off, LINE marks messages read on its own. See [Mark messages as read](https://developers.line.biz/en/docs/messaging-api/mark-as-read/).
+
+The adapter reads LINE's read token from the message itself and keeps no copy. A string message ID, a postback, or a message LINE sent without a token throws a `ValidationError` before calling LINE. A token LINE refuses comes back as a `ValidationError` with LINE's reason. `LineMessage.markAsReadToken` exposes the token for apps that call LINE directly.
+
 ### What LINE cannot do
 
 LINE has no API to edit or delete a sent message or to add a reaction. `editMessage()`, `deleteMessage()`, `addReaction()`, and `removeReaction()` reject with the Chat SDK's `NotImplementedError`, so check for it with `instanceof` where you want to skip these calls on LINE.

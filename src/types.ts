@@ -109,6 +109,19 @@ export interface LineContentProvider {
 }
 
 /**
+ * Marks an image the user sent together with others. LINE delivers each image
+ * of a set as its own event, in no particular order.
+ */
+export interface LineImageSet {
+  /** Shared by every image in the set. */
+  id: string;
+  /** This image's position in the set, starting at 1. */
+  index?: number;
+  /** How many images the set holds. */
+  total?: number;
+}
+
+/**
  * Provider metadata for an inbound LINE image, video, audio, or file message.
  *
  * Every field beyond the ID and kind depends on the message type: LINE sends
@@ -125,6 +138,11 @@ export interface LineMediaMetadata {
   /** Length of the audio or video in milliseconds. */
   duration?: number;
   contentProvider?: LineContentProvider;
+  /**
+   * Present when the user sent several images at once. LINE omits `index` and
+   * `total` for senders on LINE 11.15 or earlier for Android.
+   */
+  imageSet?: LineImageSet;
 }
 
 export interface LineEventSource {
@@ -166,6 +184,7 @@ export interface LineMessageEvent {
       mentionees: LineMention[];
     };
     contentProvider?: LineContentProvider;
+    imageSet?: LineImageSet;
   };
   timestamp: number;
   source: LineEventSource;
@@ -182,9 +201,17 @@ export interface LinePostbackEvent {
   postback: {
     data: string;
     params?: {
+      /** Sent by a datetime picker action. */
       date?: string;
       time?: string;
       datetime?: string;
+      /** Sent by a rich menu switch action. Absent when the switch failed. */
+      newRichMenuAliasId?: string;
+      status?:
+        | "SUCCESS"
+        | "RICHMENU_ALIAS_ID_NOTFOUND"
+        | "RICHMENU_NOTFOUND"
+        | "FAILED";
     };
   };
   timestamp: number;

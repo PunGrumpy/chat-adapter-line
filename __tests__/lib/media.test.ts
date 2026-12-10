@@ -10,6 +10,12 @@ import type { LineMessageEvent } from "../../src/types.js";
 
 const ORIGINAL = "https://example.com/original.mp4";
 const PREVIEW = "https://example.com/preview.jpg";
+const THAI_URL = "https://example.com/รูป ภาพ.jpg?q=แมว";
+const ENCODED_THAI_URL =
+  "https://example.com/%E0%B8%A3%E0%B8%B9%E0%B8%9B%20%E0%B8%A0%E0%B8%B2%E0%B8%9E.jpg?q=%E0%B9%81%E0%B8%A1%E0%B8%A7";
+const ENCODED_URL = "https://example.com/a%20b.jpg?q=%E0%B9%81";
+// 300 Thai characters stay under 2000 raw but become 2700 once encoded.
+const LONG_ONCE_ENCODED_URL = `https://x/${"ก".repeat(300)}`;
 
 describe("buildAudioMessage", () => {
   it("builds a native audio message", () => {
@@ -20,6 +26,27 @@ describe("buildAudioMessage", () => {
       originalContentUrl: ORIGINAL,
       type: "audio",
     });
+  });
+
+  it("percent-encodes a URL with Thai text and spaces", () => {
+    expect(
+      buildAudioMessage({ duration: 1, originalContentUrl: THAI_URL })
+    ).toMatchObject({ originalContentUrl: ENCODED_THAI_URL });
+  });
+
+  it("keeps an already encoded URL as it is", () => {
+    expect(
+      buildAudioMessage({ duration: 1, originalContentUrl: ENCODED_URL })
+    ).toMatchObject({ originalContentUrl: ENCODED_URL });
+  });
+
+  it("rejects a URL that is over 2000 characters once encoded", () => {
+    expect(() =>
+      buildAudioMessage({
+        duration: 1,
+        originalContentUrl: LONG_ONCE_ENCODED_URL,
+      })
+    ).toThrow(ValidationError);
   });
 
   it.each([
@@ -98,6 +125,41 @@ describe("buildMediaMessage", () => {
     ],
   ])("rejects a %s longer than 2000 characters", (_label, media) => {
     expect(() => buildMediaMessage(media, "video")).toThrow(/2000 characters/);
+  });
+
+  it("percent-encodes URLs with Thai text and spaces", () => {
+    expect(
+      buildMediaMessage(
+        { originalContentUrl: THAI_URL, previewImageUrl: THAI_URL },
+        "image"
+      )
+    ).toEqual({
+      originalContentUrl: ENCODED_THAI_URL,
+      previewImageUrl: ENCODED_THAI_URL,
+      type: "image",
+    });
+  });
+
+  it("keeps already encoded URLs as they are", () => {
+    expect(
+      buildMediaMessage(
+        { originalContentUrl: ENCODED_URL, previewImageUrl: ENCODED_URL },
+        "video"
+      )
+    ).toEqual({
+      originalContentUrl: ENCODED_URL,
+      previewImageUrl: ENCODED_URL,
+      type: "video",
+    });
+  });
+
+  it("rejects a URL that is over 2000 characters once encoded", () => {
+    expect(() =>
+      buildMediaMessage(
+        { originalContentUrl: LONG_ONCE_ENCODED_URL, previewImageUrl: PREVIEW },
+        "image"
+      )
+    ).toThrow(/2000 characters/);
   });
 
   it("names the failing field for the type it was given", () => {
@@ -225,6 +287,52 @@ describe("parseInboundMedia", () => {
     ).toEqual({
       originalContentUrl: "https://example.com/original.jpg",
       type: "external",
+    });
+  });
+
+  it("reports which set of photos an image was sent with", () => {
+    const imageSet = {
+      id: "E005D41A7288F41B65593ED38FF6E9834B046AB36A37921A56BC236F13A91855",
+      index: 1,
+      total: 2,
+    };
+
+    expect(parseInboundMedia(mediaMessage({ imageSet }))).toEqual({
+      imageSet,
+      kind: "image",
+      providerMessageId: "img-1",
+    });
+  });
+
+  it("keeps the set ID when an old Android client omits index and total", () => {
+    expect(
+      parseInboundMedia(mediaMessage({ imageSet: { id: "abc" } }))?.imageSet
+    ).toEqual({ id: "abc" });
+  });
+
+  it("leaves imageSet off an image sent on its own", () => {
+    expect(parseInboundMedia(mediaMessage())).not.toHaveProperty("imageSet");
+  });
+
+  it.each([
+    ["an imageSet that is not an object", { imageSet: "x" }],
+    ["an imageSet with an empty ID", { imageSet: { id: "" } }],
+  ])("drops %s but keeps the attachment", (_label, overrides) => {
+    expect(parseInboundMedia(mediaMessage(overrides as never))).toEqual({
+      kind: "image",
+      providerMessageId: "img-1",
+    });
+  });
+
+  it("keeps the set ID but drops an unusable index and total", () => {
+    expect(
+      parseInboundMedia(
+        mediaMessage({ imageSet: { id: "abc", index: 0, total: -1 } })
+      )
+    ).toEqual({
+      imageSet: { id: "abc" },
+      kind: "image",
+      providerMessageId: "img-1",
     });
   });
 });

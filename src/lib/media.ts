@@ -3,38 +3,47 @@ import type { messagingApi } from "@line/bot-sdk";
 
 import type {
   LineContentProvider,
+  LineImageSet,
   LineMediaMetadata,
   LineMessageEvent,
 } from "../types.js";
-import { isNonEmptyString, isNonNegativeInteger } from "./guards.js";
-import { isRecord } from "./is-record.js";
+import {
+  isNonEmptyString,
+  isNonNegativeInteger,
+  isPositiveInteger,
+  isRecord,
+} from "./guards.js";
 
 const MAX_CONTENT_URL_LENGTH = 2000;
 
-const isPositiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value > 0;
-
-const isHttpsUrl = (value: string): boolean => {
+const parseHttpsUrl = (value: unknown): URL | undefined => {
+  if (typeof value !== "string") {
+    return undefined;
+  }
   try {
-    return new URL(value).protocol === "https:";
+    const url = new URL(value);
+    return url.protocol === "https:" ? url : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 };
 
+// LINE requires UTF-8 percent-encoding, which `href` applies without
+// re-encoding escapes already present, and its limit counts the encoded form.
 export const readContentUrl = (value: unknown, field: string): string => {
-  if (typeof value !== "string" || !isHttpsUrl(value)) {
+  const url = parseHttpsUrl(value);
+  if (url === undefined) {
     throw new ValidationError("line", `${field} must be an HTTPS URL`);
   }
 
-  if (value.length > MAX_CONTENT_URL_LENGTH) {
+  if (url.href.length > MAX_CONTENT_URL_LENGTH) {
     throw new ValidationError(
       "line",
-      `${field} must be at most ${MAX_CONTENT_URL_LENGTH} characters`
+      `${field} must be at most ${MAX_CONTENT_URL_LENGTH} characters once percent-encoded`
     );
   }
 
-  return value;
+  return url.href;
 };
 
 /**
@@ -122,6 +131,24 @@ const readContentProvider = (
   return provider;
 };
 
+const readImageSet = (value: unknown): LineImageSet | undefined => {
+  if (!(isRecord(value) && isNonEmptyString(value.id))) {
+    return undefined;
+  }
+
+  const imageSet: LineImageSet = { id: value.id };
+
+  if (isPositiveInteger(value.index)) {
+    imageSet.index = value.index;
+  }
+
+  if (isPositiveInteger(value.total)) {
+    imageSet.total = value.total;
+  }
+
+  return imageSet;
+};
+
 /**
  * Reads the provider metadata off an inbound image, video, audio, or file
  * message.
@@ -158,6 +185,11 @@ export const parseInboundMedia = (
   const contentProvider = readContentProvider(message.contentProvider);
   if (contentProvider !== undefined) {
     media.contentProvider = contentProvider;
+  }
+
+  const imageSet = readImageSet(message.imageSet);
+  if (imageSet !== undefined) {
+    media.imageSet = imageSet;
   }
 
   return media;

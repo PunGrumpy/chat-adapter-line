@@ -5,8 +5,7 @@ import { cardChildToFallbackText } from "chat";
 
 import { renderSdkEmoji } from "./emojis.js";
 import { lastGraphemeBoundary, truncateGraphemes } from "./graphemes.js";
-import { isNonEmptyString } from "./guards.js";
-import { isRecord } from "./is-record.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 import { readContentUrl } from "./media.js";
 
 const MAX_POSTBACK_DATA_LENGTH = 300;
@@ -34,6 +33,7 @@ type ActionChild = Extract<
 >["children"][number];
 type ButtonNode = Extract<ActionChild, { type: "button" }>;
 type LinkButtonNode = Extract<ActionChild, { type: "link-button" }>;
+type SelectNode = Extract<ActionChild, { type: "radio_select" | "select" }>;
 type LinkNode = Extract<CardChildNode, { type: "link" }>;
 type TableNode = Extract<CardChildNode, { type: "table" }>;
 type ColumnAlignment = NonNullable<TableNode["align"]>[number];
@@ -62,7 +62,7 @@ type CardNode = CardChildNode | ChartNode;
 /** The two bubble blocks a card's children fill. */
 interface BubbleBlocks {
   body: messagingApi.FlexComponent[];
-  footer: messagingApi.FlexButton[];
+  footer: messagingApi.FlexComponent[];
 }
 
 /**
@@ -244,31 +244,33 @@ const toChartGrid = (chart: ChartNode["chart"]): Grid => {
   };
 };
 
-const protocolOf = (url: string): string | undefined => {
+const parseUrl = (url: string): URL | undefined => {
   try {
-    return new URL(url).protocol;
+    return new URL(url);
   } catch {
     return undefined;
   }
 };
 
+// LINE requires UTF-8 percent-encoding, which `href` applies without
+// re-encoding escapes already present, and its limit counts the encoded form.
 const readLinkUrl = (url: string): string => {
-  const protocol = protocolOf(url);
-  if (protocol === undefined || !URI_ACTION_PROTOCOLS.has(protocol)) {
+  const parsed = parseUrl(url);
+  if (parsed === undefined || !URI_ACTION_PROTOCOLS.has(parsed.protocol)) {
     throw new ValidationError(
       "line",
       `Link button URL must use http, https, line, or tel, got ${url}`
     );
   }
 
-  if (url.length > MAX_URI_LENGTH) {
+  if (parsed.href.length > MAX_URI_LENGTH) {
     throw new ValidationError(
       "line",
-      `Link button URL must be at most ${MAX_URI_LENGTH} characters`
+      `Link button URL must be at most ${MAX_URI_LENGTH} characters once percent-encoded`
     );
   }
 
-  return url;
+  return parsed.href;
 };
 
 const toButtonStyle = (
@@ -276,25 +278,47 @@ const toButtonStyle = (
 ): messagingApi.FlexButton.StyleEnum =>
   style === "primary" ? "primary" : "secondary";
 
-const toPostbackButton = (
-  button: ButtonNode
-): messagingApi.FlexButton | undefined => {
-  if (!button.id || button.disabled) {
-    return undefined;
-  }
+interface PostbackChoice {
+  id: string;
+  label: string;
+  style?: ButtonNode["style"];
+  value?: string;
+}
 
-  const label = renderSdkEmoji(button.label || button.id);
+const toPostbackButton = (choice: PostbackChoice): messagingApi.FlexButton => {
+  const label = renderSdkEmoji(choice.label || choice.id);
 
   return {
     action: {
-      data: serializePostbackData(button.id, button.value),
+      data: serializePostbackData(choice.id, choice.value),
       displayText: truncateGraphemes(label, MAX_ACTION_DISPLAY_TEXT_GRAPHEMES),
       label: truncateGraphemes(label, MAX_BUTTON_LABEL_GRAPHEMES),
       type: "postback",
     },
-    style: toButtonStyle(button.style),
+    style: toButtonStyle(choice.style),
     type: "button",
   };
+};
+
+const toSelectComponents = (
+  select: SelectNode
+): messagingApi.FlexComponent[] => {
+  if (!select.id || select.options.length === 0) {
+    return [];
+  }
+
+  const buttons = select.options.map((option) =>
+    toPostbackButton({
+      id: select.id,
+      label: option.label || option.value,
+      style: option.value === select.initialOption ? "primary" : undefined,
+      value: option.value,
+    })
+  );
+
+  return isNonEmptyString(select.label)
+    ? [toFlexText(select.label, { ...MUTED_TEXT, margin: "md" }), ...buttons]
+    : buttons;
 };
 
 const toUriAction = (label: string, url: string): messagingApi.URIAction => ({
@@ -321,18 +345,22 @@ const toLinkText = (link: LinkNode): messagingApi.FlexText =>
     size: "md",
   });
 
-const toFooterButton = (
+const toFooterComponents = (
   action: ActionChild
-): messagingApi.FlexButton | undefined => {
+): messagingApi.FlexComponent[] => {
   switch (action.type) {
     case "button": {
-      return toPostbackButton(action);
+      return action.id && !action.disabled ? [toPostbackButton(action)] : [];
     }
     case "link-button": {
-      return toLinkButton(action);
+      return [toLinkButton(action)];
+    }
+    case "radio_select":
+    case "select": {
+      return toSelectComponents(action);
     }
     default: {
-      return undefined;
+      return [];
     }
   }
 };
@@ -413,10 +441,7 @@ const renderNode = (node: CardNode, blocks: BubbleBlocks): void => {
     }
     case "actions": {
       for (const action of node.children) {
-        const button = toFooterButton(action);
-        if (button) {
-          blocks.footer.push(button);
-        }
+        blocks.footer.push(...toFooterComponents(action));
       }
       return;
     }
@@ -472,9 +497,14 @@ const buildAltText = (card: CardElement): string => {
  * fields become label and value rows, and tables and charts become grids of
  * equal-width columns. Buttons anywhere in the card become the footer, as
  * postback actions or, for link buttons, URI actions; disabled buttons and
- * buttons without an ID are left out. A child this converter has no layout
- * for renders as the Chat SDK's fallback text when it has one. An image or
- * link URL LINE would reject throws `ValidationError`.
+ * buttons without an ID are left out. LINE has no dropdown, so a select or
+ * radio select becomes one postback button per option in the footer, with
+ * its label directly above them and its `initialOption` in the primary
+ * style. An option's description, the placeholder, and `optional` are not
+ * shown. A select with many long options can push the bubble over LINE's
+ * 30 KB limit, and LINE then rejects the message. A child this converter
+ * has no layout for renders as the Chat SDK's fallback text when it has
+ * one. An image or link URL LINE would reject throws `ValidationError`.
  *
  * The notification text is the title, subtitle, and each child's fallback
  * text, cut at LINE's 1500-character limit without splitting a character.

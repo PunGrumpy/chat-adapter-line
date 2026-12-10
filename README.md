@@ -4,7 +4,7 @@
 
 ## Install the package
 
-The adapter needs `chat` 4.17.0 or a later 4.x release:
+The adapter needs Node.js 22 or later and `chat` 4.17.0 or a later 4.x release:
 
 ```bash
 npm install chat-adapter-line chat @chat-adapter/state-memory
@@ -90,7 +90,7 @@ LINE cannot edit a sent message, so `thread.post()` with a text stream, such as 
 
 ### Bursts of messages
 
-A user who sends several photos at once produces several message events at the same moment. The Chat SDK's default is `concurrency: "drop"`, so the events after the first are discarded while a handler runs. The SDK offers other strategies. See the [Chat SDK concurrency docs](https://chat-sdk.dev/docs/concurrency).
+A user who sends several photos at once produces several message events at the same moment. The Chat SDK's default is `concurrency: "drop"`, so the events after the first are discarded while a handler runs. The SDK offers other strategies. See the [Chat SDK concurrency docs](https://chat-sdk.dev/docs/concurrency). To tell which photos belong together, read `message.media.imageSet` on a `LineMessage` (see [Inbound media](#inbound-media)).
 
 With `queue`, `debounce`, or `burst`, the SDK stores a waiting message in your state adapter. On `chat` 4.27.0 or later its attachments keep `fetchData()`, so a photo that waited still downloads. A state adapter that stores JSON, such as Redis or Postgres, hands the message back as a plain `Message`, so `message instanceof LineMessage` is false for it. Parse its raw event again to read the LINE fields:
 
@@ -304,6 +304,8 @@ Like cards, Flex Messages cannot carry a `quoteToken` or `mentions`. Both combin
 
 LINE reports a tap on a postback action as a postback webhook, and the adapter hands it to `bot.onAction()`. A card button arrives with its `id` as `event.actionId` and its `value` as `event.value`.
 
+LINE has no dropdown, so a card's `select` or `radio_select` renders as one button per option, with the element's label directly above its buttons. The `initialOption` uses the primary button style. An option's `description`, the `placeholder`, and `optional` are not shown. A tap arrives at `bot.onAction()` with the element's `id` as `event.actionId` and the option's `value` as `event.value`. A select with many long options can push the card over LINE's 30 KB bubble limit, and LINE then rejects the message.
+
 Any other postback data, from a `postback` action in a `flex` postable, a rich menu, or a quick reply, arrives unchanged as `event.actionId`. To make such an action arrive like a card button instead, build its `data` with `serializePostbackData(id, value)`. The adapter reads data in that `id=…&v=…` form as an ID and a value.
 
 A datetime picker's choice arrives as `event.value`, in LINE's `date`, `time`, or `datetime` format, ahead of any encoded value. `event.raw` holds the whole LINE postback event:
@@ -322,6 +324,8 @@ bot.onAction("delivery-day", async (event) => {
   await event.thread?.post(`Delivering on ${event.value}`);
 });
 ```
+
+A rich menu switch action arrives at `bot.onAction()` like any other postback, with its `data` as `event.actionId`. To read the result, cast `event.raw` to `LinePostbackEvent`. Its `postback.params` holds the switch's `status`: `SUCCESS`, `RICHMENU_ALIAS_ID_NOTFOUND`, `RICHMENU_NOTFOUND`, or `FAILED`. When the switch worked, it also holds `newRichMenuAliasId`.
 
 ### Generative UI with json-render
 
@@ -381,6 +385,17 @@ bot.onSubscribedMessage(async (thread, message) => {
 
 What LINE reports depends on the message: a name and size for files, a duration for audio and video, and a `contentProvider` saying whether LINE hosts the file or the sender's own app does. `providerMessageId` is LINE's ID for the message, which is what the content is fetched by. Fields LINE omits, or reports in an unusable shape, are left off rather than guessed at, and a bad one never costs you the attachment.
 
+When a user sends several photos at once, each image's `message.media.imageSet` holds the set's `id`, this image's `index` (from 1), and the `total`. LINE delivers the events in no particular order, and omits `index` and `total` for senders on LINE 11.15 or earlier for Android. Inside the handler above:
+
+```typescript
+const set = message.media?.imageSet;
+if (set) {
+  console.log(
+    `photo ${set.index ?? "?"} of ${set.total ?? "?"} in set ${set.id}`
+  );
+}
+```
+
 The attachment itself now carries what the Chat SDK has slots for, so code that never touches `message.media` benefits too: `name` is the sender's file name instead of a synthetic one, `size` is the byte count, and `url` points at an externally hosted file. LINE serves its own uploads through an authenticated API rather than a public URL, so `url` stays unset for those and `fetchData()` remains the way to read them. Fetching is still deferred: nothing is downloaded while the webhook is parsed.
 
 LINE needs time to prepare a large video or audio file before it can serve the bytes. Until it finishes, `fetchData()` rejects with an `AdapterError` whose `code` is `CONTENT_NOT_READY`, so catch it and call `fetchData()` again later. For a file the sender's app hosts, `fetchData` is unset and `attachment.url` points at the sender-controlled file, so treat whatever it serves as untrusted input.
@@ -409,7 +424,7 @@ await thread.post(
 );
 ```
 
-LINE fetches both URLs itself rather than taking bytes from the bot, so each must be HTTPS and at most 2000 characters, and the host has to be reachable from the internet. A missing, non-HTTPS, or over-long URL throws a `ValidationError` before the adapter calls LINE. Images and videos use the same reply-first, push-fallback delivery as text, and `broadcastMessages()` and `multicastMessages()` accept them too. LINE cannot quote from either, so a `quoteToken`, `mentions`, or `emojis` on one throws, as it does on a card.
+LINE fetches both URLs itself rather than taking bytes from the bot, so each must be HTTPS and at most 2000 characters, and the host has to be reachable from the internet. A missing, non-HTTPS, or over-long URL throws a `ValidationError` before the adapter calls LINE. The adapter percent-encodes non-ASCII text and spaces in each URL, as LINE requires, so a URL with Thai text or spaces can be passed as it is, and a URL that is already encoded is left alone. The 2000-character limit applies to the encoded URL. Images and videos use the same reply-first, push-fallback delivery as text, and `broadcastMessages()` and `multicastMessages()` accept them too. LINE cannot quote from either, so a `quoteToken`, `mentions`, or `emojis` on one throws, as it does on a card.
 
 Hosting and transcoding are yours to handle. The adapter never uploads a file or generates a thumbnail.
 

@@ -139,7 +139,11 @@ export const toLineMessages = (
   if (card) {
     rejectQuote(options, "card");
     rejectMentionsAndEmoji(options, "card");
-    return [buildFlexMessage(card)];
+    const fallbackText =
+      "fallbackText" in message && typeof message.fallbackText === "string"
+        ? message.fallbackText
+        : undefined;
+    return [buildFlexMessage(card, fallbackText)];
   }
 
   if ("audio" in message) {

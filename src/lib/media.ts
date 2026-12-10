@@ -6,13 +6,14 @@ import type {
   LineMediaMetadata,
   LineMessageEvent,
 } from "../types.js";
-import { isNonEmptyString, isNonNegativeInteger } from "./guards.js";
-import { isRecord } from "./is-record.js";
+import {
+  isNonEmptyString,
+  isNonNegativeInteger,
+  isPositiveInteger,
+  isRecord,
+} from "./guards.js";
 
 const MAX_CONTENT_URL_LENGTH = 2000;
-
-const isPositiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value > 0;
 
 const parseHttpsUrl = (value: unknown): URL | undefined => {
   if (typeof value !== "string") {

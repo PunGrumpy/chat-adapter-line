@@ -353,7 +353,7 @@ const postWebhook = async (
   return response;
 };
 
-const streamOf = async function* streamOfGen(
+const streamOf = async function* streamOf(
   ...texts: string[]
 ): AsyncGenerator<string> {
   for (const text of texts) {
@@ -361,7 +361,7 @@ const streamOf = async function* streamOfGen(
   }
 };
 
-const failingStreamOf = async function* failingStreamOfGen(
+const failingStreamOf = async function* failingStreamOf(
   error: Error,
   ...texts: string[]
 ): AsyncGenerator<string> {
@@ -403,8 +403,7 @@ describe("LINE adapter inside a real Chat", () => {
 
     expect(response.status).toBe(200);
     expect(mentioned).toStrictEqual([`${BOT_MENTION} hello`]);
-    expect(mocks.replyMessage).toHaveBeenCalledOnce();
-    expect(mocks.replyMessage).toHaveBeenCalledWith({
+    expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "hi", type: "text" }],
       replyToken: event.replyToken,
     });
@@ -440,13 +439,11 @@ describe("LINE adapter inside a real Chat", () => {
 
     await postWebhook([event]);
 
-    expect(mocks.replyMessage).toHaveBeenCalledOnce();
-    expect(mocks.replyMessage).toHaveBeenCalledWith({
+    expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "first", type: "text" }],
       replyToken: event.replyToken,
     });
-    expect(mocks.pushMessage).toHaveBeenCalledOnce();
-    expect(mocks.pushMessage).toHaveBeenCalledWith({
+    expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "second", type: "text" }],
       to: GROUP_ID,
     });
@@ -459,20 +456,16 @@ describe("LINE adapter inside a real Chat", () => {
       await bot.initialize();
     });
 
-    const expectPushedReminder = (): void => {
-      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
-        messages: [{ text: "reminder", type: "text" }],
-        to: DM_USER_ID,
-      });
-      expect(mocks.replyMessage).not.toHaveBeenCalled();
-    };
-
     it("pushes a message the bot sends first to the channel openDM names", async () => {
       const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
 
       await bot.channel(threadId).post("reminder");
 
-      expectPushedReminder();
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "reminder", type: "text" }],
+        to: DM_USER_ID,
+      });
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
     });
 
     it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP))(
@@ -483,7 +476,11 @@ describe("LINE adapter inside a real Chat", () => {
 
         await chat.thread?.(threadId).post("reminder");
 
-        expectPushedReminder();
+        expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [{ text: "reminder", type: "text" }],
+          to: DM_USER_ID,
+        });
+        expect(mocks.replyMessage).not.toHaveBeenCalled();
       }
     );
   });
@@ -679,8 +676,7 @@ describe("LINE adapter inside a real Chat", () => {
         { channelId: GROUP_CHANNEL_ID, userId: NEWCOMER_ID },
         { channelId: GROUP_CHANNEL_ID, userId: SECOND_NEWCOMER_ID },
       ]);
-      expect(mocks.replyMessage).toHaveBeenCalledOnce();
-      expect(mocks.replyMessage).toHaveBeenCalledWith({
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
         messages: [{ text: "Welcome!", type: "text" }],
         replyToken: event.replyToken,
       });

@@ -140,6 +140,31 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     return factory();
   };
 
+  // Runs the factory the Chat SDK would run, which stores the quote token.
+  const receiveQuotable = async (): Promise<Message<LineEvent>> => {
+    await adapter.handleWebhook(
+      signedWebhook({
+        id: "msg-1",
+        quoteToken: "qt-1",
+        text: "hi",
+        type: "text",
+      })
+    );
+    return receivedMessage();
+  };
+
+  const repliedMessages = async (): Promise<unknown> => {
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      body: { replyToken: REPLY_TOKEN },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/message/reply",
+    });
+    const body = requests[0]?.body;
+    return isRecord(body) ? body.messages : undefined;
+  };
+
   const startAdapter = async (
     config: Partial<LineAdapterConfig> = {}
   ): Promise<void> => {
@@ -461,31 +486,6 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     const media = {
       originalContentUrl: "https://example.com/original.jpg",
       previewImageUrl: "https://example.com/preview.jpg",
-    };
-
-    // Runs the factory the Chat SDK would run, which stores the quote token.
-    const receiveQuotable = async (): Promise<Message<LineEvent>> => {
-      await adapter.handleWebhook(
-        signedWebhook({
-          id: "msg-1",
-          quoteToken: "qt-1",
-          text: "hi",
-          type: "text",
-        })
-      );
-      return receivedMessage();
-    };
-
-    const repliedMessages = async (): Promise<unknown> => {
-      const requests = await sendRequests();
-      expect(requests).toHaveLength(1);
-      expect(requests[0]).toMatchObject({
-        body: { replyToken: REPLY_TOKEN },
-        method: "POST",
-        url: "https://api.line.me/v2/bot/message/reply",
-      });
-      const body = requests[0]?.body;
-      return isRecord(body) ? body.messages : undefined;
     };
 
     it.each([

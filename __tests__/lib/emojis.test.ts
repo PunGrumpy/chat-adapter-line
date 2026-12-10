@@ -25,6 +25,9 @@ const textMessage = (
   ...overrides,
 });
 
+const normalizeTwentyOneEmoji = (): LineEmojiSegment[] =>
+  normalizeEmojiSegments("$".repeat(21), emojiSegments(21));
+
 describe(parseInboundEmojis, () => {
   it("returns an empty array when the message carries no emoji", () => {
     expect(parseInboundEmojis(textMessage())).toStrictEqual([]);
@@ -151,10 +154,7 @@ describe(normalizeEmojiSegments, () => {
   });
 
   it("rejects more than 20 emoji in one message", () => {
-    const attempt = () =>
-      normalizeEmojiSegments("$".repeat(21), emojiSegments(21));
-
-    expect(attempt).toThrow(ValidationError);
-    expect(attempt).toThrow(/at most 20 emoji/u);
+    expect(normalizeTwentyOneEmoji).toThrow(ValidationError);
+    expect(normalizeTwentyOneEmoji).toThrow(/at most 20 emoji/u);
   });
 });

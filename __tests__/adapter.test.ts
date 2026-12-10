@@ -214,7 +214,7 @@ const helloWorldChunks = async function* helloWorldChunks() {
   yield "world";
 };
 
-const failingChunks = async function* failingChunksGen(
+const failingChunks = async function* failingChunks(
   error: Error,
   ...texts: string[]
 ): AsyncGenerator<string> {
@@ -232,7 +232,7 @@ const markdownTextChunk = async function* markdownTextChunk() {
   yield { text: "Hello", type: "markdown_text" as const };
 };
 
-const createRepeatedChunks = async function* createRepeatedChunksGen(
+const createRepeatedChunks = async function* createRepeatedChunks(
   text: string,
   count: number
 ): AsyncGenerator<string> {
@@ -241,7 +241,7 @@ const createRepeatedChunks = async function* createRepeatedChunksGen(
   }
 };
 
-const gatedChunks = async function* gatedChunksGen(
+const gatedChunks = async function* gatedChunks(
   gate: EventTarget
 ): AsyncGenerator<string> {
   yield "Hello";
@@ -249,13 +249,13 @@ const gatedChunks = async function* gatedChunksGen(
   yield " world";
 };
 
-const createSingleChunk = async function* createSingleChunkGen(
+const createSingleChunk = async function* createSingleChunk(
   text: string
 ): AsyncGenerator<string> {
   yield text;
 };
 
-const createChunks = async function* createChunksGen(
+const createChunks = async function* createChunks(
   ...texts: string[]
 ): AsyncGenerator<string> {
   for (const text of texts) {
@@ -263,7 +263,7 @@ const createChunks = async function* createChunksGen(
   }
 };
 
-const createNonTextChunk = async function* createNonTextChunkGen<T>(
+const createNonTextChunk = async function* createNonTextChunk<T>(
   chunk: T
 ): AsyncGenerator<T> {
   yield chunk;
@@ -317,6 +317,61 @@ const seedReplyToken = async (
   );
 };
 
+const limitedAdapter = async (maxMediaBytes?: number): Promise<LineAdapter> => {
+  const limited = new LineAdapter({ ...validConfig, maxMediaBytes });
+  await limited.initialize({
+    getLogger: vi.fn<() => Partial<Logger>>(() => ({
+      debug: vi.fn<Logger["debug"]>(),
+      error: vi.fn<Logger["error"]>(),
+      info: vi.fn<Logger["info"]>(),
+      warn: vi.fn<Logger["warn"]>(),
+    })),
+  } as never);
+  return limited;
+};
+
+const fetchImage = (limited: LineAdapter): Promise<unknown> => {
+  const event = makeEvent({
+    message: { id: "img-big", type: "image" },
+  } as never);
+  const [attachment] = limited.parseMessage(event).attachments;
+  return attachment.fetchData?.() ?? Promise.resolve();
+};
+
+const twoEventWebhook = (): Request =>
+  signedRequest({
+    destination: "ch-123",
+    events: [
+      makeEvent({ replyToken: "reply-1", webhookEventId: "evt-1" }),
+      makeEvent({ replyToken: "reply-2", webhookEventId: "evt-2" }),
+    ],
+  });
+
+const repliedMessages = (): unknown[] => {
+  const [[{ messages }]] = mocks.replyMessage.mock.calls;
+  return messages;
+};
+
+const newerUserThreads = (count: number): string[] =>
+  Array.from(
+    { length: count },
+    (_, index) => `line:bot-123:user:u-${index + 1}`
+  );
+
+// Awaits each visit before starting the next, so the adapter sees the
+// threads in order.
+const inOrder = async (
+  threadIds: string[],
+  visit: (threadId: string) => Promise<unknown>
+): Promise<void> => {
+  const [threadId, ...rest] = threadIds;
+  if (threadId === undefined) {
+    return;
+  }
+  await visit(threadId);
+  await inOrder(rest, visit);
+};
+
 describe(LineFormatConverter, () => {
   it("reads LINE text literally instead of as Markdown", () => {
     const converter = new LineFormatConverter();
@@ -368,6 +423,44 @@ describe(LineAdapter, () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
+
+  const deliverEvent = async (
+    ...events: Record<string, unknown>[]
+  ): Promise<Response> =>
+    await adapter.handleWebhook(
+      signedRequest({ destination: "ch-123", events })
+    );
+
+  const deliverWith = async (
+    options: { waitUntil: (task: Promise<unknown>) => void },
+    ...events: Record<string, unknown>[]
+  ): Promise<Response> =>
+    await adapter.handleWebhook(
+      signedRequest({ destination: "ch-123", events }),
+      options
+    );
+
+  const withReadToken = (markAsReadToken?: string): LineMessage =>
+    adapter.parseMessage(
+      makeEvent({
+        message: {
+          id: "msg-1",
+          markAsReadToken,
+          text: "hello",
+          type: "text",
+        },
+      })
+    );
+
+  const initialize = (): Promise<void> =>
+    adapter.initialize({
+      getLogger: vi.fn<() => Partial<Logger>>(() => ({
+        debug: vi.fn<Logger["debug"]>(),
+        error: vi.fn<Logger["error"]>(),
+        info: vi.fn<Logger["info"]>(),
+        warn: vi.fn<Logger["warn"]>(),
+      })),
+    } as never);
 
   describe("constructor", () => {
     it("sets name to line", () => {
@@ -626,7 +719,9 @@ describe(LineAdapter, () => {
     });
 
     it("throws on invalid thread ID", () => {
-      expect(() => adapter.decodeThreadId("invalid")).toThrow();
+      expect(() => adapter.decodeThreadId("invalid")).toThrow(
+        "Invalid LINE thread ID: invalid"
+      );
     });
   });
 
@@ -1114,22 +1209,6 @@ describe(LineAdapter, () => {
       getLogger: Mock;
     };
 
-    const deliver = async (
-      ...events: Record<string, unknown>[]
-    ): Promise<Response> =>
-      await adapter.handleWebhook(
-        signedRequest({ destination: "ch-123", events })
-      );
-
-    const deliverWith = async (
-      options: { waitUntil: (task: Promise<unknown>) => void },
-      ...events: Record<string, unknown>[]
-    ): Promise<Response> =>
-      await adapter.handleWebhook(
-        signedRequest({ destination: "ch-123", events }),
-        options
-      );
-
     beforeEach(async () => {
       mockChat = {
         getLogger: vi.fn<() => Partial<Logger>>(() => ({
@@ -1171,7 +1250,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      const response = await deliver(makeLifecycleEvent(overrides));
+      const response = await deliverEvent(makeLifecycleEvent(overrides));
 
       expect(response.status).toBe(200);
       expect(handler).toHaveBeenCalledOnce();
@@ -1191,7 +1270,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      await deliver(makeLifecycleEvent({ source }));
+      await deliverEvent(makeLifecycleEvent({ source }));
 
       expect(handler.mock.calls[0][0]).toMatchObject({ threadId });
     });
@@ -1200,7 +1279,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      await deliver(makeLifecycleEvent({ type: "unfollow" }));
+      await deliverEvent(makeLifecycleEvent({ type: "unfollow" }));
 
       expect(handler).toHaveBeenCalledOnce();
       expect(handler.mock.calls[0][0].replyToken).toBeUndefined();
@@ -1210,7 +1289,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      await deliver(
+      await deliverEvent(
         makeLifecycleEvent({ deliveryContext: { isRedelivery: true } })
       );
 
@@ -1222,7 +1301,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      await deliver(makeLifecycleEvent({ mode: "standby" }));
+      await deliverEvent(makeLifecycleEvent({ mode: "standby" }));
 
       expect(handler.mock.calls[0][0].mode).toBe("standby");
     });
@@ -1230,7 +1309,7 @@ describe(LineAdapter, () => {
     it("never routes a lifecycle event to the message handlers", async () => {
       adapter.onLifecycleEvent(vi.fn());
 
-      await deliver(makeLifecycleEvent({ type: "unfollow" }));
+      await deliverEvent(makeLifecycleEvent({ type: "unfollow" }));
 
       expect(mockChat.processMessage).not.toHaveBeenCalled();
       expect(mockChat.processAction).not.toHaveBeenCalled();
@@ -1240,7 +1319,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      const response = await deliver(
+      const response = await deliverEvent(
         makeLifecycleEvent({ type: "follow" }),
         makeEvent() as never
       );
@@ -1256,7 +1335,7 @@ describe(LineAdapter, () => {
         sentMessages: [{ id: "replied-1" }],
       });
 
-      await deliver(makeLifecycleEvent({ replyToken: "follow-token" }));
+      await deliverEvent(makeLifecycleEvent({ replyToken: "follow-token" }));
       await adapter.postMessage("line:bot-123:user:u-123", "Welcome");
 
       expect(mocks.replyMessage).toHaveBeenCalledWith({
@@ -1270,7 +1349,7 @@ describe(LineAdapter, () => {
         sentMessages: [{ id: "replied-1" }],
       });
 
-      await deliver(makeLifecycleEvent({ replyToken: "follow-token" }));
+      await deliverEvent(makeLifecycleEvent({ replyToken: "follow-token" }));
       await adapter.postMessage("line:bot-123:user:u-123", "Welcome");
 
       expect(mocks.replyMessage).toHaveBeenCalledWith({
@@ -1285,7 +1364,7 @@ describe(LineAdapter, () => {
         sentMessages: [{ id: "pushed-1" }],
       });
 
-      await deliver(
+      await deliverEvent(
         makeLifecycleEvent({ replyToken: "00000000000000000000000000000000" })
       );
       await adapter.postMessage("line:bot-123:user:u-123", "Welcome");
@@ -1300,7 +1379,7 @@ describe(LineAdapter, () => {
       adapter.onLifecycleEvent(first);
       adapter.onLifecycleEvent(second);
 
-      await deliver(makeLifecycleEvent());
+      await deliverEvent(makeLifecycleEvent());
 
       expect(first).toHaveBeenCalledOnce();
       expect(second).toHaveBeenCalledOnce();
@@ -1310,9 +1389,9 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       const stop = adapter.onLifecycleEvent(handler);
 
-      await deliver(makeLifecycleEvent());
+      await deliverEvent(makeLifecycleEvent());
       stop();
-      await deliver(makeLifecycleEvent());
+      await deliverEvent(makeLifecycleEvent());
 
       expect(handler).toHaveBeenCalledOnce();
     });
@@ -1325,7 +1404,7 @@ describe(LineAdapter, () => {
       adapter.onLifecycleEvent(failing);
       adapter.onLifecycleEvent(healthy);
 
-      const response = await deliver(makeLifecycleEvent());
+      const response = await deliverEvent(makeLifecycleEvent());
 
       expect(response.status).toBe(200);
       expect(healthy).toHaveBeenCalledOnce();
@@ -1334,7 +1413,7 @@ describe(LineAdapter, () => {
     it("keeps answering 200 when a handler rejects", async () => {
       adapter.onLifecycleEvent(() => Promise.reject(new Error("nope")));
 
-      const response = await deliver(makeLifecycleEvent());
+      const response = await deliverEvent(makeLifecycleEvent());
 
       expect(response.status).toBe(200);
     });
@@ -1348,7 +1427,7 @@ describe(LineAdapter, () => {
       const handler = vi.fn<LineLifecycleHandler>();
       adapter.onLifecycleEvent(handler);
 
-      const response = await deliver(makeLifecycleEvent(overrides));
+      const response = await deliverEvent(makeLifecycleEvent(overrides));
 
       expect(response.status).toBe(200);
       expect(handler).not.toHaveBeenCalled();
@@ -2067,29 +2146,6 @@ describe(LineAdapter, () => {
   describe("maxMediaBytes", () => {
     const DEFAULT_LIMIT = 200 * 1024 * 1024;
 
-    const limitedAdapter = async (
-      maxMediaBytes?: number
-    ): Promise<LineAdapter> => {
-      const limited = new LineAdapter({ ...validConfig, maxMediaBytes });
-      await limited.initialize({
-        getLogger: vi.fn<() => Partial<Logger>>(() => ({
-          debug: vi.fn<Logger["debug"]>(),
-          error: vi.fn<Logger["error"]>(),
-          info: vi.fn<Logger["info"]>(),
-          warn: vi.fn<Logger["warn"]>(),
-        })),
-      } as never);
-      return limited;
-    };
-
-    const fetchImage = (limited: LineAdapter): Promise<unknown> => {
-      const event = makeEvent({
-        message: { id: "img-big", type: "image" },
-      } as never);
-      const [attachment] = limited.parseMessage(event).attachments;
-      return attachment.fetchData?.() ?? Promise.resolve();
-    };
-
     const tooLarge = { adapter: "line", code: "CONTENT_TOO_LARGE" };
 
     it("rejects before reading when LINE declares more than the limit", async () => {
@@ -2643,15 +2699,6 @@ describe(LineAdapter, () => {
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
 
-    const twoEventWebhook = (): Request =>
-      signedRequest({
-        destination: "ch-123",
-        events: [
-          makeEvent({ replyToken: "reply-1", webhookEventId: "evt-1" }),
-          makeEvent({ replyToken: "reply-2", webhookEventId: "evt-2" }),
-        ],
-      });
-
     it("replies to each event of one webhook with that event's own token", async () => {
       await adapter.handleWebhook(twoEventWebhook());
 
@@ -2965,10 +3012,10 @@ describe(LineAdapter, () => {
           "line:bot-123:user:u-123",
           failingChunks(failure, "Hello")
         );
-        const outcome = expect(sent).rejects.toBe(failure);
+        const outcome = sent.catch((error: unknown) => error);
 
         await vi.advanceTimersByTimeAsync(0);
-        await outcome;
+        await expect(outcome).resolves.toBe(failure);
         await vi.advanceTimersByTimeAsync(60_000);
       } finally {
         vi.useRealTimers();
@@ -3361,9 +3408,9 @@ describe(LineAdapter, () => {
       });
 
       await adapter.fetchThread("line:bot-123:user:u-0");
-      for (let index = 1; index <= 500; index += 1) {
-        await adapter.fetchThread(`line:bot-123:user:u-${index}`);
-      }
+      await inOrder(newerUserThreads(500), (threadId) =>
+        adapter.fetchThread(threadId)
+      );
       await adapter.fetchThread("line:bot-123:user:u-0");
 
       expect(mocks.getProfile).toHaveBeenCalledTimes(502);
@@ -3376,9 +3423,9 @@ describe(LineAdapter, () => {
       });
 
       await adapter.fetchThread("line:bot-123:user:u-0");
-      for (let index = 1; index <= 499; index += 1) {
-        await adapter.fetchThread(`line:bot-123:user:u-${index}`);
-      }
+      await inOrder(newerUserThreads(499), (threadId) =>
+        adapter.fetchThread(threadId)
+      );
       await adapter.fetchThread("line:bot-123:user:u-0");
 
       expect(mocks.getProfile).toHaveBeenCalledTimes(500);
@@ -3440,9 +3487,9 @@ describe(LineAdapter, () => {
 
     it("shows the animation again once 500 newer chats have typed", async () => {
       await adapter.startTyping("line:bot-123:user:u-0");
-      for (let index = 1; index <= 500; index += 1) {
-        await adapter.startTyping(`line:bot-123:user:u-${index}`);
-      }
+      await inOrder(newerUserThreads(500), (threadId) =>
+        adapter.startTyping(threadId)
+      );
       await adapter.startTyping("line:bot-123:user:u-0");
 
       expect(mocks.showLoadingAnimation).toHaveBeenCalledTimes(502);
@@ -3492,18 +3539,6 @@ describe(LineAdapter, () => {
 
   describe("markAsRead", () => {
     const DM_THREAD = "line:bot-123:user:u-123";
-
-    const withReadToken = (markAsReadToken?: string): LineMessage =>
-      adapter.parseMessage(
-        makeEvent({
-          message: {
-            id: "msg-1",
-            markAsReadToken,
-            text: "hello",
-            type: "text",
-          },
-        })
-      );
 
     beforeEach(async () => {
       await adapter.initialize({
@@ -3582,16 +3617,6 @@ describe(LineAdapter, () => {
 
   describe("openDM", () => {
     const USER_ID = "U1234567890abcdef1234567890abcdef";
-
-    const initialize = (): Promise<void> =>
-      adapter.initialize({
-        getLogger: vi.fn<() => Partial<Logger>>(() => ({
-          debug: vi.fn<Logger["debug"]>(),
-          error: vi.fn<Logger["error"]>(),
-          info: vi.fn<Logger["info"]>(),
-          warn: vi.fn<Logger["warn"]>(),
-        })),
-      } as never);
 
     it("returns the DM thread ID for the user", async () => {
       await initialize();
@@ -3929,11 +3954,6 @@ describe(LineAdapter, () => {
         -1
       )?.[2] as () => Promise<LineMessage>;
       return factory();
-    };
-
-    const repliedMessages = (): unknown[] => {
-      const [[{ messages }]] = mocks.replyMessage.mock.calls;
-      return messages;
     };
 
     beforeEach(async () => {

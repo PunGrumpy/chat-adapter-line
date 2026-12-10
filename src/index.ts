@@ -66,6 +66,7 @@ export type {
   LineEmojiSegment,
   LineEvent,
   LineEventSource,
+  LineImageSet,
   LineLifecycleEvent,
   LineLifecycleEventType,
   LineLifecycleHandler,

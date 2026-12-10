@@ -3,6 +3,7 @@ import type { messagingApi } from "@line/bot-sdk";
 
 import type {
   LineContentProvider,
+  LineImageSet,
   LineMediaMetadata,
   LineMessageEvent,
 } from "../types.js";
@@ -130,6 +131,24 @@ const readContentProvider = (
   return provider;
 };
 
+const readImageSet = (value: unknown): LineImageSet | undefined => {
+  if (!(isRecord(value) && isNonEmptyString(value.id))) {
+    return undefined;
+  }
+
+  const imageSet: LineImageSet = { id: value.id };
+
+  if (isPositiveInteger(value.index)) {
+    imageSet.index = value.index;
+  }
+
+  if (isPositiveInteger(value.total)) {
+    imageSet.total = value.total;
+  }
+
+  return imageSet;
+};
+
 /**
  * Reads the provider metadata off an inbound image, video, audio, or file
  * message.
@@ -166,6 +185,11 @@ export const parseInboundMedia = (
   const contentProvider = readContentProvider(message.contentProvider);
   if (contentProvider !== undefined) {
     media.contentProvider = contentProvider;
+  }
+
+  const imageSet = readImageSet(message.imageSet);
+  if (imageSet !== undefined) {
+    media.imageSet = imageSet;
   }
 
   return media;

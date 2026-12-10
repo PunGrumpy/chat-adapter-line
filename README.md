@@ -90,7 +90,7 @@ LINE cannot edit a sent message, so `thread.post()` with a text stream, such as 
 
 ### Bursts of messages
 
-A user who sends several photos at once produces several message events at the same moment. The Chat SDK's default is `concurrency: "drop"`, so the events after the first are discarded while a handler runs. The SDK offers other strategies. See the [Chat SDK concurrency docs](https://chat-sdk.dev/docs/concurrency).
+A user who sends several photos at once produces several message events at the same moment. The Chat SDK's default is `concurrency: "drop"`, so the events after the first are discarded while a handler runs. The SDK offers other strategies. See the [Chat SDK concurrency docs](https://chat-sdk.dev/docs/concurrency). To tell which photos belong together, read `message.media.imageSet` on a `LineMessage` (see [Inbound media](#inbound-media)).
 
 With `queue`, `debounce`, or `burst`, the SDK stores a waiting message in your state adapter. On `chat` 4.27.0 or later its attachments keep `fetchData()`, so a photo that waited still downloads. A state adapter that stores JSON, such as Redis or Postgres, hands the message back as a plain `Message`, so `message instanceof LineMessage` is false for it. Parse its raw event again to read the LINE fields:
 
@@ -382,6 +382,17 @@ bot.onSubscribedMessage(async (thread, message) => {
 ```
 
 What LINE reports depends on the message: a name and size for files, a duration for audio and video, and a `contentProvider` saying whether LINE hosts the file or the sender's own app does. `providerMessageId` is LINE's ID for the message, which is what the content is fetched by. Fields LINE omits, or reports in an unusable shape, are left off rather than guessed at, and a bad one never costs you the attachment.
+
+When a user sends several photos at once, each image's `message.media.imageSet` holds the set's `id`, this image's `index` (from 1), and the `total`. LINE delivers the events in no particular order, and omits `index` and `total` for senders on LINE 11.15 or earlier for Android. Inside the handler above:
+
+```typescript
+const set = message.media?.imageSet;
+if (set) {
+  console.log(
+    `photo ${set.index ?? "?"} of ${set.total ?? "?"} in set ${set.id}`
+  );
+}
+```
 
 The attachment itself now carries what the Chat SDK has slots for, so code that never touches `message.media` benefits too: `name` is the sender's file name instead of a synthetic one, `size` is the byte count, and `url` points at an externally hosted file. LINE serves its own uploads through an authenticated API rather than a public URL, so `url` stays unset for those and `fetchData()` remains the way to read them. Fetching is still deferred: nothing is downloaded while the webhook is parsed.
 

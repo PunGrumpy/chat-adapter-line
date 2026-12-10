@@ -55,7 +55,7 @@
     "@line/bot-sdk": "^11.5.0"
   },
   "devDependencies": {
-    "@changesets/cli": "^2.30.0",
+    "@changesets/cli": "^3.1.0",
     "@chat-adapter/state-memory": "4.43.0",
     "@types/node": "^26.6.11",
     "chat": "^4.43.0",

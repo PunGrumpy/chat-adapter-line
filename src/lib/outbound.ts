@@ -7,7 +7,7 @@ import type { LinePostableMessage, LineTextOptions } from "../types.js";
 import { hasSdkEmojiPlaceholder, renderSdkEmoji } from "./emojis.js";
 import { buildFlexMessage, buildNativeFlexMessage } from "./flex-messages.js";
 import type { LineFormatConverter } from "./format-converter.js";
-import { isRecord } from "./is-record.js";
+import { isNonEmptyString, isRecord } from "./guards.js";
 import { buildLocationMessage } from "./locations.js";
 import { buildAudioMessage, buildMediaMessage } from "./media.js";
 import { buildStickerMessage } from "./stickers.js";
@@ -29,7 +29,7 @@ const readTextOptions = (message: Record<string, unknown>): LineTextOptions => {
   const options: LineTextOptions = {};
 
   if (message.quoteToken !== undefined) {
-    if (typeof message.quoteToken !== "string" || message.quoteToken === "") {
+    if (!isNonEmptyString(message.quoteToken)) {
       throw new ValidationError(
         "line",
         "quoteToken must be a non-empty string"

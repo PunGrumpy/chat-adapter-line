@@ -14,7 +14,7 @@ const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "memberLeft",
 ]);
 
-const isSource = (value: unknown): value is LineEventSource =>
+export const isSource = (value: unknown): value is LineEventSource =>
   isRecord(value) &&
   (value.type === "user" || value.type === "group" || value.type === "room");
 

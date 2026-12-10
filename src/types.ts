@@ -294,6 +294,25 @@ export type LineLifecycleHandler = (
   event: LineLifecycleEvent
 ) => void | Promise<void>;
 
+/**
+ * LINE's webhook event for a message its sender unsent. It names the message
+ * by LINE's message ID, which is `raw.message.id` on the original event, not
+ * the webhook event ID a `LineMessage` uses as its `id`.
+ */
+export interface LineUnsendEvent {
+  type: "unsend";
+  timestamp: number;
+  source: LineEventSource;
+  mode: "active" | "standby";
+  webhookEventId: string;
+  deliveryContext: {
+    isRedelivery: boolean;
+  };
+  unsend: {
+    messageId: string;
+  };
+}
+
 export interface LineWebhookPayload {
   destination: string;
   events: (LineEvent | Record<string, unknown>)[];

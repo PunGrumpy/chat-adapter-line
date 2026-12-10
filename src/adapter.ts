@@ -60,6 +60,7 @@ import {
   isDM as isDMThreadId,
   sourceIdFrom,
 } from "./lib/thread-id.js";
+import { isUnsendEvent } from "./lib/unsend-events.js";
 import { LineMessage } from "./message.js";
 import type {
   LineAdapterConfig,
@@ -75,6 +76,7 @@ import type {
   LinePostableMessage,
   LinePostbackEvent,
   LineThreadId,
+  LineUnsendEvent,
   LineWebhookPayload,
 } from "./types.js";
 
@@ -86,6 +88,26 @@ export { LineFormatConverter } from "./lib/format-converter.js";
  * exports.
  */
 type LineAttachment = Attachment & { fetchMetadata?: Record<string, string> };
+
+interface LineMessageDeletedInput {
+  adapter: Adapter;
+  channelId: string;
+  deletedAt?: Date;
+  messageId: string;
+  raw: unknown;
+  threadId: string;
+}
+
+/**
+ * `chat` added `processMessageDeleted` in 4.37.0, so it is declared here and
+ * joined to whichever `ChatInstance` the installed `chat` exports.
+ */
+type ChatWithDeletes = ChatInstance & {
+  processMessageDeleted?: (
+    event: LineMessageDeletedInput,
+    options?: WebhookOptions
+  ) => unknown;
+};
 
 type RawMessageType = LineMessageEvent["message"]["type"];
 
@@ -375,7 +397,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   readonly persistMessageHistory = true;
   readonly userName: string;
 
-  private chat: ChatInstance | null = null;
+  private chat: ChatWithDeletes | null = null;
   private logger: Logger;
   private client: LineBotClient;
   private channelSecret: string;
@@ -506,6 +528,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         continue;
       }
 
+      if (isUnsendEvent(event)) {
+        this.dispatchUnsendEvent(event, channelId, options);
+        continue;
+      }
+
       if (!isLineEvent(event)) {
         continue;
       }
@@ -606,6 +633,30 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     this.routeMemberJoined(lifecycle, channelId, options);
+  }
+
+  private dispatchUnsendEvent(
+    event: LineUnsendEvent,
+    channelId: string,
+    options?: WebhookOptions
+  ): void {
+    const sourceId = sourceIdFrom(event.source);
+    if (!(sourceId && this.chat?.processMessageDeleted)) {
+      return;
+    }
+
+    const threadId = encodeThreadId(event.source.type, channelId, sourceId);
+    void this.chat.processMessageDeleted(
+      {
+        adapter: this,
+        channelId: this.channelIdFromThreadId(threadId),
+        deletedAt: new Date(event.timestamp),
+        messageId: event.unsend.messageId,
+        raw: event,
+        threadId,
+      },
+      options
+    );
   }
 
   /**

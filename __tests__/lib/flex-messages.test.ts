@@ -192,6 +192,18 @@ const jsonRenderCard = asCard({
   type: "card",
 });
 
+const styledBubbleTexts = (): messagingApi.FlexText[] =>
+  (bubbleOf({
+    children: [
+      { content: "Loud", style: "bold", type: "text" },
+      { content: "Quiet", style: "muted", type: "text" },
+      { content: "Plain", style: "plain", type: "text" },
+    ],
+    subtitle: "Under the title",
+    title: "Title",
+    type: "card",
+  }).body?.contents ?? []) as messagingApi.FlexText[];
+
 describe("Flex Messages Utility", () => {
   describe("Postback Data Serialization", () => {
     it("should serialize id and value correctly", () => {
@@ -251,30 +263,15 @@ describe("Flex Messages Utility", () => {
         type: "card",
       };
 
-      const flexMessage = buildFlexMessage(card);
-      expect(flexMessage.type).toBe("flex");
-      expect(flexMessage.altText).toBe("My Title\nHello World");
-
-      const contents = flexMessage.contents as unknown as {
-        type: string;
-        body: { contents: unknown[] };
-        footer: { contents: unknown[] };
-      };
-
-      expect(contents.type).toBe("bubble");
-      expect(contents.body.contents).toHaveLength(2);
-      expect((contents.body.contents[0] as { text: string }).text).toBe(
-        "My Title"
-      );
-      expect((contents.body.contents[1] as { text: string }).text).toBe(
-        "Hello World"
-      );
-
-      expect(contents.footer.contents).toHaveLength(1);
-      expect(
-        (contents.footer.contents[0] as { action: { data: string } }).action
-          .data
-      ).toBe("id=btn-1&v=val-1");
+      expect(buildFlexMessage(card)).toMatchObject({
+        altText: "My Title\nHello World",
+        contents: {
+          body: { contents: [{ text: "My Title" }, { text: "Hello World" }] },
+          footer: { contents: [{ action: { data: "id=btn-1&v=val-1" } }] },
+          type: "bubble",
+        },
+        type: "flex",
+      });
     });
 
     it("renders the Chat SDK's emoji placeholders as Unicode emoji", () => {
@@ -487,29 +484,24 @@ describe("Flex Messages Utility", () => {
       ]);
     });
 
-    it("renders the subtitle muted and honors bold and muted text styles", () => {
-      const bubble = bubbleOf({
-        children: [
-          { content: "Loud", style: "bold", type: "text" },
-          { content: "Quiet", style: "muted", type: "text" },
-          { content: "Plain", style: "plain", type: "text" },
-        ],
-        subtitle: "Under the title",
-        title: "Title",
-        type: "card",
-      });
-      const [title, subtitle, loud, quiet, plain] = (bubble.body?.contents ??
-        []) as messagingApi.FlexText[];
+    it("renders the title bold and the subtitle muted", () => {
+      const [title, subtitle] = styledBubbleTexts();
 
       expect(title).toMatchObject({ text: "Title", weight: "bold" });
       expect(subtitle?.text).toBe("Under the title");
       expect(subtitle?.color).toBeDefined();
+    });
+
+    it("honors bold and muted text styles and leaves plain text unstyled", () => {
+      const [, subtitle, loud, quiet, plain] = styledBubbleTexts();
+
       expect(loud).toMatchObject({ text: "Loud", weight: "bold" });
-      expect(quiet?.text).toBe("Quiet");
-      expect(quiet?.color).toBe(subtitle?.color);
+      expect(quiet).toMatchObject({ color: subtitle?.color, text: "Quiet" });
       expect(plain).toMatchObject({ text: "Plain" });
-      expect(plain?.weight).toBeUndefined();
-      expect(plain?.color).toBeUndefined();
+      expect({ color: plain?.color, weight: plain?.weight }).toStrictEqual({
+        color: undefined,
+        weight: undefined,
+      });
     });
 
     it("renders a table as a grid with a bold header row and intact Thai and emoji cells", () => {

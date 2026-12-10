@@ -781,9 +781,11 @@ describe(LineAdapter, () => {
       expect(logger.warn).toHaveBeenCalledOnce();
       const logged = JSON.stringify(logger.warn.mock.calls);
       expect(logged).toContain("channelSecret");
-      expect(logged).not.toContain(validConfig.channelSecret);
-      expect(logged).not.toContain(wrongSig);
-      expect(logged).not.toContain("ch-123");
+      expect(
+        [validConfig.channelSecret, wrongSig, "ch-123"].filter((leak) =>
+          logged.includes(leak)
+        )
+      ).toStrictEqual([]);
     });
 
     it.each([
@@ -884,10 +886,10 @@ describe(LineAdapter, () => {
         actionId: "btn-1",
         messageId: "evt-pb-1",
         threadId: "line:bot-123:user:u-123",
+        user: { userId: "u-123" },
         value: "order-42",
       });
       expect(actionEvent.adapter).toBe(adapter);
-      expect(actionEvent.user).toMatchObject({ userId: "u-123" });
     });
 
     it.each(["garbage", "action=buy&itemid=123"])(
@@ -3012,10 +3014,11 @@ describe(LineAdapter, () => {
           "line:bot-123:user:u-123",
           failingChunks(failure, "Hello")
         );
-        const outcome = sent.catch((error: unknown) => error);
+        const settled = Promise.allSettled([sent]);
 
         await vi.advanceTimersByTimeAsync(0);
-        await expect(outcome).resolves.toBe(failure);
+        const [outcome] = await settled;
+        expect((outcome as PromiseRejectedResult).reason).toBe(failure);
         await vi.advanceTimersByTimeAsync(60_000);
       } finally {
         vi.useRealTimers();
@@ -4621,23 +4624,37 @@ describe(LineAdapter, () => {
         markdown: words.join(" "),
       });
 
-      expect(mocks.replyMessage).toHaveBeenCalledOnce();
-      expect(mocks.pushMessage).toHaveBeenCalledOnce();
-      const [[{ messages: replied, replyToken }]] =
-        mocks.replyMessage.mock.calls;
-      const [[{ messages: pushed, to }]] = mocks.pushMessage.mock.calls;
-      expect(replyToken).toBe("fresh-reply-token");
-      expect(to).toBe("u-123");
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: expect.any(Array),
+        replyToken: "fresh-reply-token",
+      });
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: expect.any(Array),
+        to: "u-123",
+      });
+      const [[{ messages: replied }]] = mocks.replyMessage.mock.calls;
+      const [[{ messages: pushed }]] = mocks.pushMessage.mock.calls;
       expect(replied).toHaveLength(5);
       expect(pushed).toHaveLength(1);
+      expect(result.id).toBe("replied-1");
+    });
 
+    it("splits a long post into text messages within LINE's limit, in order", async () => {
+      await seedReplyToken(adapter, { replyToken: "fresh-reply-token" });
+      const words = Array.from({ length: 5000 }, (_, index) => `w${index}`);
+
+      await adapter.postMessage("line:bot-123:user:u-123", {
+        markdown: words.join(" "),
+      });
+
+      const [[{ messages: replied }]] = mocks.replyMessage.mock.calls;
+      const [[{ messages: pushed }]] = mocks.pushMessage.mock.calls;
       const texts = [...replied, ...pushed].map((message) => {
         expect(message.type).toBe("text");
         return (message as messagingApi.TextMessage).text;
       });
       expect(texts.every((text) => text.length <= 5000)).toBeTruthy();
       expect(texts.join(" ").split(" ")).toStrictEqual(words);
-      expect(result.id).toBe("replied-1");
     });
 
     it.each([

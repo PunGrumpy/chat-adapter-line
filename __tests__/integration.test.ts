@@ -528,25 +528,35 @@ describe("LINE adapter inside a real Chat", () => {
     ]);
   });
 
-  it("answers 401 to a bad signature and runs no handler, then accepts the same event once signed correctly", async () => {
-    const mentioned: string[] = [];
-    bot.onNewMention(async (thread, message) => {
-      mentioned.push(message.text);
-      await thread.post("hi");
+  describe("a webhook with a bad signature", () => {
+    let mentioned: string[];
+    let event: LineMessageEvent;
+
+    beforeEach(() => {
+      mentioned = [];
+      bot.onNewMention(async (thread, message) => {
+        mentioned.push(message.text);
+        await thread.post("hi");
+      });
+      event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
     });
-    const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
 
-    const rejected = await postWebhook([event], "not-the-channel-secret");
+    it("answers 401 and runs no handler", async () => {
+      const rejected = await postWebhook([event], "not-the-channel-secret");
 
-    expect(rejected.status).toBe(401);
-    expect(mentioned).toStrictEqual([]);
-    expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(rejected.status).toBe(401);
+      expect(mentioned).toStrictEqual([]);
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+    });
 
-    const accepted = await postWebhook([event]);
+    it("leaves the same event to be accepted once signed correctly", async () => {
+      await postWebhook([event], "not-the-channel-secret");
+      const accepted = await postWebhook([event]);
 
-    expect(accepted.status).toBe(200);
-    expect(mentioned).toStrictEqual([`${BOT_MENTION} hello`]);
-    expect(mocks.replyMessage).toHaveBeenCalledOnce();
+      expect(accepted.status).toBe(200);
+      expect(mentioned).toStrictEqual([`${BOT_MENTION} hello`]);
+      expect(mocks.replyMessage).toHaveBeenCalledOnce();
+    });
   });
 
   it("sends a post longer than LINE's text limit as several messages in one reply", async () => {
@@ -564,8 +574,11 @@ describe("LINE adapter inside a real Chat", () => {
       (message) => (message as messagingApi.TextMessage).text
     );
     expect(replyToken).toBe(event.replyToken);
-    expect(texts).toHaveLength(3);
-    expect(texts.every((text: string) => text.length <= 5000)).toBeTruthy();
+    expect(texts.map((text) => text.length <= 5000)).toStrictEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(texts.join(" ")).toBe(words.join(" "));
     expect(mocks.pushMessage).not.toHaveBeenCalled();
   });
@@ -957,14 +970,16 @@ describe("LINE adapter inside a real Chat", () => {
 
         expect(response.status).toBe(200);
         expect(threads).toStrictEqual([GROUP_CHANNEL_ID]);
-        expect(deleted).toHaveLength(1);
-        const [event] = deleted;
-        expect(event?.messageId).toBe(message.message.id);
-        expect(event?.threadId).toBe(threads[0]);
-        expect(event?.channelId).toBe(threads[0]);
-        expect(event?.adapter.name).toBe("line");
-        expect(event?.deletedAt).toStrictEqual(new Date(unsend.timestamp));
-        expect(event?.raw).toStrictEqual(unsend);
+        expect(deleted).toMatchObject([
+          {
+            adapter: { name: "line" },
+            channelId: GROUP_CHANNEL_ID,
+            deletedAt: new Date(unsend.timestamp),
+            messageId: message.message.id,
+            threadId: GROUP_CHANNEL_ID,
+          },
+        ]);
+        expect(deleted[0]?.raw).toStrictEqual(unsend);
       }
     );
 
@@ -1012,10 +1027,12 @@ describe("LINE adapter inside a real Chat", () => {
         await postWebhook([message]);
         await postWebhook([makeUnsendEvent(message.message.id)]);
 
-        expect(deleted).toStrictEqual([message.message.id]);
-        expect(mentions).toStrictEqual([`${BOT_MENTION} hello`]);
-        expect(subscribed).toStrictEqual([]);
-        expect(lifecycle).toStrictEqual([]);
+        expect({ deleted, lifecycle, mentions, subscribed }).toStrictEqual({
+          deleted: [message.message.id],
+          lifecycle: [],
+          mentions: [`${BOT_MENTION} hello`],
+          subscribed: [],
+        });
         expect(mocks.replyMessage).not.toHaveBeenCalled();
         expect(mocks.pushMessage).not.toHaveBeenCalled();
       }

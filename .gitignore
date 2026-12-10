@@ -221,3 +221,4 @@ next-env.d.ts
 
 # Benchmark artifacts
 bench/results.json
+.vitest/

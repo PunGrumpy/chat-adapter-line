@@ -13,6 +13,7 @@ import type {
   LineLifecycleRawEvent,
   LineMessageEvent,
   LinePostbackEvent,
+  LineUnsendEvent,
 } from "../src/types.js";
 import { installedChatIsAtLeast } from "./chat-version.js";
 
@@ -84,6 +85,7 @@ const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
 const FIRST_CHAT_VERSION_WITH_HISTORY = { major: 4, minor: 20 };
 const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
+const FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES = { major: 4, minor: 37 };
 
 const chatKeepsThreadHistory = (): boolean =>
   installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_HISTORY);
@@ -176,6 +178,23 @@ const makeMemberJoinedEvent = (
     ...overrides,
   });
 
+const makeUnsendEvent = (
+  messageId: string,
+  overrides: Partial<LineUnsendEvent> = {}
+): LineUnsendEvent => {
+  const number = nextEventNumber();
+  return {
+    deliveryContext: { isRedelivery: false },
+    mode: "active",
+    source: { groupId: GROUP_ID, type: "group", userId: SENDER_ID },
+    timestamp: Date.now(),
+    type: "unsend",
+    unsend: { messageId },
+    webhookEventId: `event-${number}`,
+    ...overrides,
+  };
+};
+
 const createBot = (
   overrides: {
     concurrency?: "queue" | "concurrent";
@@ -209,13 +228,39 @@ const createQueueingBot = () => {
 
 let bot: ReturnType<typeof createBot>;
 
+interface DeletedMessage {
+  adapter: { name: string };
+  channelId: string;
+  deletedAt?: Date;
+  messageId: string;
+  raw: unknown;
+  threadId: string;
+}
+
+/**
+ * `chat` 4.17.0 has no `onMessageDeleted`, so the method is declared here and
+ * joined to whichever `Chat` the installed `chat` exports.
+ */
+type ChatWithDeletes = ReturnType<typeof createBot> & {
+  onMessageDeleted?: (
+    handler: (event: DeletedMessage) => void | Promise<void>
+  ) => void;
+};
+
+const onMessageDeleted = (
+  handler: (event: DeletedMessage) => void | Promise<void>
+): void => {
+  const chat: ChatWithDeletes = bot;
+  chat.onMessageDeleted?.(handler);
+};
+
 const sign = (body: string, secret: string): string =>
   crypto.createHmac("SHA256", secret).update(body).digest("base64");
 
 // Chat runs handlers after the webhook has answered, so wait for them before
 // the caller asserts on what they did.
 const postWebhook = async (
-  events: (LineEvent | LineLifecycleRawEvent)[],
+  events: (LineEvent | LineLifecycleRawEvent | LineUnsendEvent)[],
   signingSecret = CHANNEL_SECRET
 ): Promise<Response> => {
   const body = JSON.stringify({ destination: BOT_USER_ID, events });
@@ -654,6 +699,117 @@ describe("LINE adapter inside a real Chat", () => {
         "memberJoined:active:true",
         "join:standby:false",
       ]);
+    });
+  });
+
+  describe("onMessageDeleted", () => {
+    const deletesRun = installedChatIsAtLeast(
+      FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES
+    );
+
+    it.runIf(deletesRun)(
+      "reports an unsent message by LINE's message ID in the thread it was sent to",
+      async () => {
+        const threads: string[] = [];
+        const deleted: DeletedMessage[] = [];
+        bot.onNewMention((thread) => {
+          threads.push(thread.id);
+        });
+        onMessageDeleted((event) => {
+          deleted.push(event);
+        });
+        const message = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+        const unsend = makeUnsendEvent(message.message.id);
+
+        await postWebhook([message]);
+        const response = await postWebhook([unsend]);
+
+        expect(response.status).toBe(200);
+        expect(threads).toEqual([GROUP_CHANNEL_ID]);
+        expect(deleted).toHaveLength(1);
+        const [event] = deleted;
+        expect(event?.messageId).toBe(message.message.id);
+        expect(event?.threadId).toBe(threads[0]);
+        expect(event?.channelId).toBe(threads[0]);
+        expect(event?.adapter.name).toBe("line");
+        expect(event?.deletedAt).toEqual(new Date(unsend.timestamp));
+        expect(event?.raw).toEqual(unsend);
+      }
+    );
+
+    it.runIf(deletesRun)(
+      "still reports redelivered and standby-mode unsends",
+      async () => {
+        const deleted: string[] = [];
+        onMessageDeleted((event) => {
+          deleted.push(event.messageId);
+        });
+
+        await postWebhook([
+          makeUnsendEvent("msg-redelivered", {
+            deliveryContext: { isRedelivery: true },
+          }),
+          makeUnsendEvent("msg-standby", { mode: "standby" }),
+        ]);
+
+        expect(deleted).toEqual(["msg-redelivered", "msg-standby"]);
+      }
+    );
+
+    it.runIf(deletesRun)(
+      "keeps an unsend away from message and lifecycle handlers and sends nothing",
+      async () => {
+        const mentions: string[] = [];
+        const subscribed: string[] = [];
+        const lifecycle: string[] = [];
+        const deleted: string[] = [];
+        bot.onNewMention(async (thread, message) => {
+          mentions.push(message.text);
+          await thread.subscribe();
+        });
+        bot.onSubscribedMessage((_thread, message) => {
+          subscribed.push(message.text);
+        });
+        bot.getAdapter("line").onLifecycleEvent((event) => {
+          lifecycle.push(event.type);
+        });
+        onMessageDeleted((event) => {
+          deleted.push(event.messageId);
+        });
+        const message = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+        await postWebhook([message]);
+        await postWebhook([makeUnsendEvent(message.message.id)]);
+
+        expect(deleted).toEqual([message.message.id]);
+        expect(mentions).toEqual([`${BOT_MENTION} hello`]);
+        expect(subscribed).toEqual([]);
+        expect(lifecycle).toEqual([]);
+        expect(mocks.replyMessage).not.toHaveBeenCalled();
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    it.runIf(deletesRun)("answers 200 when the handler throws", async () => {
+      const attempts: string[] = [];
+      onMessageDeleted((event) => {
+        attempts.push(event.messageId);
+        throw new Error("storage is down");
+      });
+
+      const response = await postWebhook([makeUnsendEvent("msg-1")]);
+
+      expect(response.status).toBe(200);
+      expect(attempts).toEqual(["msg-1"]);
+    });
+
+    it("answers 200 and calls no LINE API when nothing handles deletes", async () => {
+      const response = await postWebhook([makeUnsendEvent("msg-1")]);
+
+      expect(response.status).toBe(200);
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+      expect(mocks.showLoadingAnimation).not.toHaveBeenCalled();
     });
   });
 

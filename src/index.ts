@@ -93,6 +93,7 @@ export type {
   LineStickerResourceType,
   LineTextOptions,
   LineThreadId,
+  LineUnsendEvent,
   LineWebhookPayload,
 } from "./types.js";
 export {

@@ -472,15 +472,21 @@ const buildBlocks = (card: CardElement): BubbleBlocks => {
   return blocks;
 };
 
-const buildAltText = (card: CardElement): string => {
-  const parts = [
+const buildCardText = (card: CardElement): string =>
+  [
     card.title,
     card.subtitle,
     ...card.children.map((child) => cardChildToFallbackText(child)),
   ]
     .map((part) => part?.trim())
-    .filter(isNonEmptyString);
-  const text = renderSdkEmoji(parts.join("\n"));
+    .filter(isNonEmptyString)
+    .join("\n");
+
+const buildAltText = (card: CardElement, fallbackText?: string): string => {
+  const callerText = fallbackText?.trim();
+  const text = renderSdkEmoji(
+    isNonEmptyString(callerText) ? callerText : buildCardText(card)
+  );
 
   return (
     text.slice(0, lastGraphemeBoundary(text, MAX_ALT_TEXT_LENGTH)) ||
@@ -506,13 +512,15 @@ const buildAltText = (card: CardElement): string => {
  * has no layout for renders as the Chat SDK's fallback text when it has
  * one. An image or link URL LINE would reject throws `ValidationError`.
  *
- * The notification text is the title, subtitle, and each child's fallback
- * text, cut at LINE's 1500-character limit without splitting a character.
- * A card with no content at all shows "Empty Card" with "Flex Message" as
- * its notification text.
+ * The notification text is `fallbackText` when it is not blank, otherwise the
+ * title, subtitle, and each child's fallback text, cut at LINE's
+ * 1500-character limit without splitting a character.
+ * A card with no content at all shows "Empty Card", with "Flex Message" as
+ * its notification text unless `fallbackText` is set.
  */
 export const buildFlexMessage = (
-  card: CardElement
+  card: CardElement,
+  fallbackText?: string
 ): messagingApi.FlexMessage => {
   const { body, footer } = buildBlocks(card);
   const hero: messagingApi.FlexImage | undefined = card.imageUrl
@@ -546,7 +554,11 @@ export const buildFlexMessage = (
     };
   }
 
-  return { altText: buildAltText(card), contents: bubble, type: "flex" };
+  return {
+    altText: buildAltText(card, fallbackText),
+    contents: bubble,
+    type: "flex",
+  };
 };
 
 /**

@@ -84,6 +84,20 @@ LINE does not bill Reply API calls, but each Push API call counts against the ch
 
 When your bot answers an inbound message, the adapter sends the reply through the Reply API. LINE gives each event its own reply token, which works once and expires within a minute, so the adapter keeps every unused token for a conversation and spends the newest first, since it has the most time left. Three messages that arrive together can get three free replies. Once the tokens are used up or expired, sends use the Push API. You don't need to change any adapter code.
 
+### Errors from LINE
+
+When LINE refuses a call, the adapter throws the Chat SDK's shared error for the status, so error handling written for other adapters works on LINE too:
+
+| LINE status | Error                   | `code`              |
+| ----------- | ----------------------- | ------------------- |
+| 400         | `ValidationError`       | `VALIDATION_ERROR`  |
+| 401         | `AuthenticationError`   | `AUTH_FAILED`       |
+| 403         | `PermissionError`       | `PERMISSION_DENIED` |
+| 404         | `ResourceNotFoundError` | `NOT_FOUND`         |
+| 429         | `AdapterRateLimitError` | `RATE_LIMITED`      |
+
+Each message ends with LINE's reason. A 400 also names each field LINE flagged, such as `messages[0].text: May not be empty`. `error.cause` is the LINE SDK's `HTTPFetchError`, with the status, headers, and body. Branch on `error.code`, or import the classes from `@chat-adapter/shared` for `instanceof`. Any other status, such as a 500, reaches your code as the `HTTPFetchError` itself. A 400 for an expired or used reply token never reaches you, because the adapter sends the message through the Push API instead.
+
 ### Streaming replies
 
 LINE cannot edit a sent message, so `thread.post()` with a text stream, such as an AI SDK `textStream`, cannot grow a message in place. The adapter collects the whole stream and renders it like a Markdown postable. It then sends as many text messages as LINE's 5000-character limit needs, five to a request. The first request goes through the free Reply API when a reply token is fresh. The adapter drops nothing, however long the reply. If the stream fails partway, the adapter sends the text it has collected so far and then rethrows the stream's error, so the user keeps the partial reply and your handler still sees the failure. In a 1:1 chat, LINE's loading animation shows while the adapter collects the stream, renewed every 15 seconds until the stream ends. Call `thread.startTyping()` as well when your handler does other work before it starts streaming.
@@ -568,7 +582,7 @@ await adapter.multicastMessages(
 
 The adapter forwards `retryKey` as `X-Line-Retry-Key`. Reuse the same key when you retry a request whose outcome you don't know, and LINE delivers it once.
 
-Before calling LINE, the adapter validates user IDs, the retry key, and the five-message limit, and throws instead of truncating. 429 responses become `AdapterRateLimitError`, whose message ends with LINE's reason and whose `cause` is the LINE SDK's error. The returned `requestId` is LINE's `X-Line-Request-Id`, which you can use to reconcile the submission.
+Before calling LINE, the adapter validates user IDs, the retry key, and the five-message limit, and throws instead of truncating. LINE's errors become the shared error classes listed under [Errors from LINE](#errors-from-line). The returned `requestId` is LINE's `X-Line-Request-Id`, which you can use to reconcile the submission.
 
 ## License
 

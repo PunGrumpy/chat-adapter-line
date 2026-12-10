@@ -102,6 +102,27 @@ describe("ReplyTokenStore", () => {
     expect(store.take("thread-1")?.token).toBe("a");
   });
 
+  it("keeps the per-thread cap when a token is restored into a full queue", () => {
+    const store = new ReplyTokenStore(55_000, 500, 2);
+    store.add("thread-1", "t1");
+    vi.advanceTimersByTime(1000);
+    store.add("thread-1", "t2");
+    const entry = store.take("thread-1");
+    if (!entry) {
+      throw new Error("expected a token");
+    }
+
+    vi.advanceTimersByTime(1000);
+    store.add("thread-1", "t3");
+    vi.advanceTimersByTime(1000);
+    store.add("thread-1", "t4");
+    store.restore("thread-1", entry);
+
+    expect(store.take("thread-1")?.token).toBe("t4");
+    expect(store.take("thread-1")?.token).toBe("t3");
+    expect(store.take("thread-1")).toBeUndefined();
+  });
+
   it("keeps only the newest tokens past the per-thread cap", () => {
     const store = new ReplyTokenStore(55_000, 500, 2);
     store.add("thread-1", "t1");

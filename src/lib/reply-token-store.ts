@@ -67,7 +67,7 @@ export class ReplyTokenStore {
     const queue = this.unexpired(threadId);
     const later = queue.findIndex((other) => other.expiresAt > entry.expiresAt);
     queue.splice(later === -1 ? queue.length : later, 0, entry);
-    this.store(threadId, queue);
+    this.store(threadId, queue.slice(-this.maxPerThread));
   }
 
   // Tokens are added with one TTL and restored in deadline order, so a queue

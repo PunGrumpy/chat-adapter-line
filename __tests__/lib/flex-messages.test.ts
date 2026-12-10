@@ -70,6 +70,37 @@ const gridRows = (grid: messagingApi.FlexComponent | undefined): string[][] => {
   );
 };
 
+type ActionChild = Extract<CardChild, { type: "actions" }>["children"][number];
+type SelectChild = Extract<ActionChild, { type: "radio_select" | "select" }>;
+
+const sizeSelect = (overrides: Partial<SelectChild> = {}): SelectChild => ({
+  id: "size",
+  label: "Pick a size",
+  options: [
+    { label: "S", value: "s" },
+    { label: "M", value: "m" },
+  ],
+  type: "select",
+  ...overrides,
+});
+
+const cardWithActions = (actions: ActionChild[]): CardElement => ({
+  children: [{ children: actions, type: "actions" }],
+  title: "Order",
+  type: "card",
+});
+
+const footerItems = (card: CardElement): string[] =>
+  (bubbleOf(card).footer?.contents ?? []).map((component) => {
+    if (component.type === "text") {
+      return `text:${component.text ?? ""}`;
+    }
+    if (component.type === "button") {
+      return `button:${component.action.label ?? ""}`;
+    }
+    return component.type;
+  });
+
 const cardWithUrl = (url: string): CardElement => ({
   children: [
     {
@@ -925,6 +956,125 @@ describe("Flex Messages Utility", () => {
       expect(buildFlexMessage({ children: [], type: "card" }).altText).toBe(
         "Flex Message"
       );
+    });
+
+    it.each(["select", "radio_select"] as const)(
+      "renders a %s as its label above one postback button per option",
+      (type) => {
+        const bubble = bubbleOf(cardWithActions([sizeSelect({ type })]));
+
+        expect(textsIn(bubble.body)).toEqual(["Order"]);
+        expect(bubble.footer?.contents).toEqual([
+          expect.objectContaining({ text: "Pick a size", type: "text" }),
+          {
+            action: {
+              data: serializePostbackData("size", "s"),
+              displayText: "S",
+              label: "S",
+              type: "postback",
+            },
+            style: "secondary",
+            type: "button",
+          },
+          {
+            action: {
+              data: serializePostbackData("size", "m"),
+              displayText: "M",
+              label: "M",
+              type: "postback",
+            },
+            style: "secondary",
+            type: "button",
+          },
+        ]);
+      }
+    );
+
+    it("puts each select's label directly above its own options", () => {
+      const card = cardWithActions([
+        sizeSelect(),
+        sizeSelect({
+          id: "color",
+          label: "Pick a color",
+          options: [
+            { label: "Red", value: "red" },
+            { label: "Blue", value: "blue" },
+          ],
+          type: "radio_select",
+        }),
+      ]);
+
+      expect(footerItems(card)).toEqual([
+        "text:Pick a size",
+        "button:S",
+        "button:M",
+        "text:Pick a color",
+        "button:Red",
+        "button:Blue",
+      ]);
+    });
+
+    it("keeps a select between buttons in the order the card gave them", () => {
+      const card = cardWithActions([
+        { id: "approve", label: "Approve", type: "button" },
+        sizeSelect(),
+        { id: "cancel", label: "Cancel", type: "button" },
+      ]);
+
+      expect(footerItems(card)).toEqual([
+        "button:Approve",
+        "text:Pick a size",
+        "button:S",
+        "button:M",
+        "button:Cancel",
+      ]);
+    });
+
+    it("shows a select's initial option in the primary style", () => {
+      const footer =
+        bubbleOf(cardWithActions([sizeSelect({ initialOption: "m" })])).footer
+          ?.contents ?? [];
+
+      expect(
+        footer.flatMap((component) =>
+          component.type === "button"
+            ? [[component.action.label, component.style]]
+            : []
+        )
+      ).toEqual([
+        ["S", "secondary"],
+        ["M", "primary"],
+      ]);
+    });
+
+    it("renders nothing for a select without an id", () => {
+      const bubble = bubbleOf(cardWithActions([sizeSelect({ id: "" })]));
+
+      expect(bubble.footer).toBeUndefined();
+      expect(textsIn(bubble.body)).toEqual(["Order"]);
+    });
+
+    it("renders no label for a select without options", () => {
+      const bubble = bubbleOf(cardWithActions([sizeSelect({ options: [] })]));
+
+      expect(bubble.footer).toBeUndefined();
+      expect(textsIn(bubble.body)).toEqual(["Order"]);
+    });
+
+    it("cuts an option label at 40 characters like a button label", () => {
+      const card = cardWithActions([
+        sizeSelect({ options: [{ label: "x".repeat(60), value: "xl" }] }),
+      ]);
+      const [action] = footerActions(card);
+
+      expect(action?.label).toBe("x".repeat(40));
+    });
+
+    it("sends the select's id and the tapped option's value back as postback data", () => {
+      const [first] = footerActions(cardWithActions([sizeSelect()]));
+      const data = first?.type === "postback" ? (first.data ?? "") : "";
+
+      expect(deserializePostbackData(data)).toEqual({ id: "size", value: "s" });
     });
   });
 

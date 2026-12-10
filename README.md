@@ -304,6 +304,8 @@ Like cards, Flex Messages cannot carry a `quoteToken` or `mentions`. Both combin
 
 LINE reports a tap on a postback action as a postback webhook, and the adapter hands it to `bot.onAction()`. A card button arrives with its `id` as `event.actionId` and its `value` as `event.value`.
 
+LINE has no dropdown, so a card's `select` or `radio_select` renders as one button per option, with the element's label directly above its buttons. The `initialOption` uses the primary button style. An option's `description`, the `placeholder`, and `optional` are not shown. A tap arrives at `bot.onAction()` with the element's `id` as `event.actionId` and the option's `value` as `event.value`. A select with many long options can push the card over LINE's 30 KB bubble limit, and LINE then rejects the message.
+
 Any other postback data, from a `postback` action in a `flex` postable, a rich menu, or a quick reply, arrives unchanged as `event.actionId`. To make such an action arrive like a card button instead, build its `data` with `serializePostbackData(id, value)`. The adapter reads data in that `id=…&v=…` form as an ID and a value.
 
 A datetime picker's choice arrives as `event.value`, in LINE's `date`, `time`, or `datetime` format, ahead of any encoded value. `event.raw` holds the whole LINE postback event:

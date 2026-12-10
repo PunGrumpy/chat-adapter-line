@@ -1,9 +1,14 @@
 /* eslint-disable class-methods-use-this */
 import crypto from "node:crypto";
+import type { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
 
 import {
   AdapterError,
   AdapterRateLimitError,
+  AuthenticationError,
+  PermissionError,
+  ResourceNotFoundError,
   ValidationError,
 } from "@chat-adapter/shared";
 import { HTTPFetchError, LineBotClient } from "@line/bot-sdk";
@@ -31,13 +36,14 @@ import { parseInboundEmojis } from "./lib/emojis.js";
 import { ExpiringMap } from "./lib/expiring-map.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
-import { isNonEmptyString, isRecord } from "./lib/guards.js";
+import { isNonEmptyString, isPositiveInteger, isRecord } from "./lib/guards.js";
 import { isLifecycleEvent, toLifecycleEvent } from "./lib/lifecycle-events.js";
 import { parseInboundLocation } from "./lib/locations.js";
 import { parseInboundMedia } from "./lib/media.js";
 import { parseInboundMentions } from "./lib/mentions.js";
 import {
   hasMentionSubstitution,
+  isLineUserId,
   MAX_MESSAGES_PER_REQUEST,
   toBatchLineMessages,
   toLineMessages,
@@ -55,6 +61,7 @@ import {
   isDM as isDMThreadId,
   sourceIdFrom,
 } from "./lib/thread-id.js";
+import { isUnsendEvent } from "./lib/unsend-events.js";
 import { LineMessage } from "./message.js";
 import type {
   LineAdapterConfig,
@@ -70,6 +77,7 @@ import type {
   LinePostableMessage,
   LinePostbackEvent,
   LineThreadId,
+  LineUnsendEvent,
   LineWebhookPayload,
 } from "./types.js";
 
@@ -81,6 +89,39 @@ export { LineFormatConverter } from "./lib/format-converter.js";
  * exports.
  */
 type LineAttachment = Attachment & { fetchMetadata?: Record<string, string> };
+
+/**
+ * The fields of the Chat SDK's `UserInfo`, which `chat` only exports from
+ * 4.27.0 on.
+ */
+interface LineUserInfo {
+  avatarUrl?: string;
+  email?: string;
+  fullName: string;
+  isBot: boolean;
+  userId: string;
+  userName: string;
+}
+
+interface LineMessageDeletedInput {
+  adapter: Adapter;
+  channelId: string;
+  deletedAt?: Date;
+  messageId: string;
+  raw: unknown;
+  threadId: string;
+}
+
+/**
+ * `chat` added `processMessageDeleted` in 4.37.0, so it is declared here and
+ * joined to whichever `ChatInstance` the installed `chat` exports.
+ */
+type ChatWithDeletes = ChatInstance & {
+  processMessageDeleted?: (
+    event: LineMessageDeletedInput,
+    options?: WebhookOptions
+  ) => unknown;
+};
 
 type RawMessageType = LineMessageEvent["message"]["type"];
 
@@ -112,12 +153,30 @@ const verifySignature = (
 
 const CONTENT_PREPARING_STATUS = 202;
 
+const DEFAULT_MAX_MEDIA_BYTES = 200 * 1024 * 1024;
+
+const contentTooLarge = (kind: string, maxBytes: number): AdapterError =>
+  new AdapterError(
+    `This ${kind} is larger than maxMediaBytes (${maxBytes} bytes), so the download stopped.`,
+    "line",
+    "CONTENT_TOO_LARGE"
+  );
+
 const readableToBuffer = async (
-  readable: NodeJS.ReadableStream
+  readable: Readable,
+  maxBytes: number,
+  tooLarge: () => Error
 ): Promise<Buffer> => {
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of readable) {
-    chunks.push(chunk instanceof Buffer ? chunk : Buffer.from(chunk));
+    const buffer = chunk instanceof Buffer ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > maxBytes) {
+      readable.destroy();
+      throw tooLarge();
+    }
+    chunks.push(buffer);
   }
   return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 };
@@ -164,6 +223,34 @@ const parseLineErrorMessage = (body: string): string | undefined => {
   return undefined;
 };
 
+const describeLineErrorDetail = (detail: unknown): string | undefined => {
+  if (!isRecord(detail) || !isNonEmptyString(detail.message)) {
+    return undefined;
+  }
+  return isNonEmptyString(detail.property)
+    ? `${detail.property}: ${detail.message}`
+    : detail.message;
+};
+
+const describeLineError = (body: string): string | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || !isNonEmptyString(parsed.message)) {
+    return undefined;
+  }
+  const details = Array.isArray(parsed.details)
+    ? parsed.details
+        .map(describeLineErrorDetail)
+        .filter((detail) => detail !== undefined)
+        .join("; ")
+    : "";
+  return details === "" ? parsed.message : `${parsed.message} (${details})`;
+};
+
 const INVALID_REPLY_TOKEN_MESSAGE = "Invalid reply token";
 
 const isInvalidReplyTokenError = (error: unknown): boolean =>
@@ -193,6 +280,50 @@ const toRateLimitError = (
   return rateLimit;
 };
 
+interface LineResource {
+  id?: string;
+  type: string;
+}
+
+const UNNAMED_RESOURCE: LineResource = { type: "LINE resource" };
+
+const LINE_STATUS_ERRORS: ReadonlyMap<
+  number,
+  (resource: LineResource) => AdapterError
+> = new Map<number, (resource: LineResource) => AdapterError>([
+  [400, () => new ValidationError("line", "LINE rejected the request")],
+  [401, () => new AuthenticationError("line")],
+  [403, () => new PermissionError("line", "call this LINE API")],
+  [
+    404,
+    (resource) => new ResourceNotFoundError("line", resource.type, resource.id),
+  ],
+]);
+
+const toAdapterError = (
+  error: unknown,
+  resource: LineResource = UNNAMED_RESOURCE
+): unknown => {
+  const rateLimit = toRateLimitError(error);
+  if (rateLimit) {
+    return rateLimit;
+  }
+  if (!(error instanceof HTTPFetchError)) {
+    return error;
+  }
+  const build = LINE_STATUS_ERRORS.get(error.status);
+  if (!build) {
+    return error;
+  }
+  const mapped = build(resource);
+  const reason = describeLineError(error.body);
+  if (reason !== undefined) {
+    mapped.message = `${mapped.message}: ${reason}`;
+  }
+  mapped.cause = error;
+  return mapped;
+};
+
 const VERIFICATION_REPLY_TOKEN_PATTERN = /^(0+|f+)$/i;
 
 const isVerificationReplyToken = (token: string | undefined): boolean =>
@@ -211,6 +342,28 @@ const LOADING_ANIMATION_CHECK_MS = 1000;
 const THREAD_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const MAX_CACHED_THREADS = 500;
+
+// LINE quote tokens never expire; this matches how long the Chat SDK keeps
+// thread history by default, so a message still in history can be quoted.
+const QUOTE_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const quoteTokenKey = (threadId: string, messageId: string): string =>
+  `line:quote-token:${threadId}:${messageId}`;
+
+const quoteFirst = (
+  messages: messagingApi.Message[],
+  quoteToken: string
+): messagingApi.Message[] => {
+  const [first, ...rest] = messages;
+  const canQuote =
+    first?.type === "text" ||
+    first?.type === "textV2" ||
+    first?.type === "sticker";
+  if (!canQuote || first.quoteToken !== undefined) {
+    return messages;
+  }
+  return [{ ...first, quoteToken }, ...rest];
+};
 
 const extractStreamText = (chunk: string | StreamChunk): string => {
   if (typeof chunk === "string") {
@@ -241,6 +394,14 @@ const readStreamText = async (
   return { markdown };
 };
 
+const readMarkAsReadToken = (raw: unknown): string | undefined => {
+  if (!(isRecord(raw) && isRecord(raw.message))) {
+    return undefined;
+  }
+  const token = raw.message.markAsReadToken;
+  return isNonEmptyString(token) ? token : undefined;
+};
+
 const readRequestId = (response: {
   httpResponse: Response;
 }): string | undefined =>
@@ -261,16 +422,30 @@ const requireCredential = (
   return value.trim();
 };
 
+const readMaxMediaBytes = (value: unknown): number => {
+  if (value === undefined) {
+    return DEFAULT_MAX_MEDIA_BYTES;
+  }
+  if (!isPositiveInteger(value)) {
+    throw new ValidationError(
+      "line",
+      "maxMediaBytes must be a positive whole number of bytes"
+    );
+  }
+  return value;
+};
+
 export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   readonly name = "line";
   readonly persistThreadHistory = true;
   readonly persistMessageHistory = true;
   readonly userName: string;
 
-  private chat: ChatInstance | null = null;
+  private chat: ChatWithDeletes | null = null;
   private logger: Logger;
   private client: LineBotClient;
   private channelSecret: string;
+  private readonly maxMediaBytes: number;
   private channelId: string | null = null;
   private converter = new LineFormatConverter();
   private threadCache = new ExpiringMap<ThreadInfo>(
@@ -297,6 +472,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     this.client = LineBotClient.fromChannelAccessToken({ channelAccessToken });
     this.userName = config.userName ?? "line-bot";
     this.logger = config.logger ?? new ConsoleLogger();
+    this.maxMediaBytes = readMaxMediaBytes(config.maxMediaBytes);
   }
 
   async initialize(chat: ChatInstance): Promise<void> {
@@ -359,6 +535,48 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     return decodeThreadId(threadId);
   }
 
+  /**
+   * Returns the thread ID of the 1:1 chat with a LINE user, for a message the
+   * bot sends first. LINE only delivers it to a user who has added the bot as
+   * a friend and not blocked it.
+   */
+  async openDM(userId: string): Promise<string> {
+    if (!isLineUserId(userId)) {
+      throw new ValidationError(
+        "line",
+        `Invalid LINE user ID: ${userId}. Use the userId values from webhook events.`
+      );
+    }
+    if (!this.channelId) {
+      const botInfo = await this.callLine(() => this.client.getBotInfo());
+      this.channelId = botInfo.userId;
+    }
+    return encodeThreadId("user", this.channelId, userId);
+  }
+
+  /**
+   * Looks up a LINE user's profile. Returns null when LINE will not share it:
+   * the user has not added the bot as a friend, has blocked it, or has not
+   * consented.
+   */
+  async getUser(userId: string): Promise<LineUserInfo | null> {
+    try {
+      const profile = await this.callLine(() => this.client.getProfile(userId));
+      return {
+        avatarUrl: profile.pictureUrl,
+        fullName: profile.displayName,
+        isBot: false,
+        userId: profile.userId,
+        userName: profile.userId,
+      };
+    } catch (error) {
+      if (error instanceof ResourceNotFoundError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   async handleWebhook(
     request: Request,
     options?: WebhookOptions
@@ -396,6 +614,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         continue;
       }
 
+      if (isUnsendEvent(event)) {
+        this.dispatchUnsendEvent(event, channelId, options);
+        continue;
+      }
+
       if (!isLineEvent(event)) {
         continue;
       }
@@ -425,8 +648,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         if (event.type === "postback") {
           this.processPostbackEvent(event, threadId, options);
         } else {
-          const factory = (): Promise<Message<LineEvent>> =>
-            Promise.resolve(this.parseMessage(event));
+          const factory = async (): Promise<Message<LineEvent>> => {
+            const message = this.parseMessage(event);
+            await this.rememberQuoteToken(message);
+            return message;
+          };
 
           this.chat?.processMessage(this, threadId, factory, options);
         }
@@ -496,6 +722,30 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     this.routeMemberJoined(lifecycle, channelId, options);
+  }
+
+  private dispatchUnsendEvent(
+    event: LineUnsendEvent,
+    channelId: string,
+    options?: WebhookOptions
+  ): void {
+    const sourceId = sourceIdFrom(event.source);
+    if (!(sourceId && this.chat?.processMessageDeleted)) {
+      return;
+    }
+
+    const threadId = encodeThreadId(event.source.type, channelId, sourceId);
+    void this.chat.processMessageDeleted(
+      {
+        adapter: this,
+        channelId: this.channelIdFromThreadId(threadId),
+        deletedAt: new Date(event.timestamp),
+        messageId: event.unsend.messageId,
+        raw: event,
+        threadId,
+      },
+      options
+    );
   }
 
   /**
@@ -579,6 +829,49 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     );
   }
 
+  private async rememberQuoteToken(message: LineMessage): Promise<void> {
+    if (!(this.chat && message.quoteToken)) {
+      return;
+    }
+    try {
+      await this.chat
+        .getState()
+        .set(
+          quoteTokenKey(message.threadId, message.id),
+          message.quoteToken,
+          QUOTE_TOKEN_TTL_MS
+        );
+    } catch (error) {
+      this.logger.warn("Failed to store a quote token", {
+        error,
+        messageId: message.id,
+        threadId: message.threadId,
+      });
+    }
+  }
+
+  private async findQuoteToken(
+    threadId: string,
+    messageId: string
+  ): Promise<string | undefined> {
+    if (!this.chat) {
+      return undefined;
+    }
+    try {
+      const token = await this.chat
+        .getState()
+        .get<string>(quoteTokenKey(threadId, messageId));
+      return isNonEmptyString(token) ? token : undefined;
+    } catch (error) {
+      this.logger.warn("Failed to read a quote token", {
+        error,
+        messageId,
+        threadId,
+      });
+      return undefined;
+    }
+  }
+
   parseMessage(raw: LineMessageEvent): LineMessage {
     const sourceId = sourceIdFrom(raw.source);
 
@@ -615,6 +908,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       typeof raw.message.quoteToken === "string"
         ? raw.message.quoteToken
         : undefined;
+    const markAsReadToken = isNonEmptyString(raw.message.markAsReadToken)
+      ? raw.message.markAsReadToken
+      : undefined;
     const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
       ? raw.message.quotedMessageId
       : undefined;
@@ -662,6 +958,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       id: raw.webhookEventId,
       isMention: mentionsBot,
       location,
+      markAsReadToken,
       media,
       mentions,
       metadata: {
@@ -700,22 +997,68 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     messageId: string,
     kind: Attachment["type"]
   ): Promise<Buffer> {
-    const { body, httpResponse } = await this.callLine(() =>
-      this.client.getMessageContentWithHttpInfo(messageId)
+    const { body, httpResponse } = await this.callLine(
+      () => this.client.getMessageContentWithHttpInfo(messageId),
+      { id: messageId, type: `${kind} content` }
     );
     if (httpResponse.status === CONTENT_PREPARING_STATUS) {
+      // The SDK holds the only reader of the HTTP body, so reading it to the
+      // end is the one way to hand the connection back; destroy() would not.
+      await finished(body.resume()).catch((error: unknown) => {
+        this.logger.debug("Could not drain a still-preparing LINE response", {
+          error,
+        });
+      });
       throw new AdapterError(
         `LINE is still preparing this ${kind}. Call fetchData() again later.`,
         "line",
         "CONTENT_NOT_READY"
       );
     }
-    return readableToBuffer(body);
+    const tooLarge = () => contentTooLarge(kind, this.maxMediaBytes);
+    // A missing header reads as 0 and a malformed one as NaN, so both leave
+    // the limit to the byte count below.
+    if (
+      Number(httpResponse.headers.get("content-length")) > this.maxMediaBytes
+    ) {
+      body.destroy();
+      throw tooLarge();
+    }
+    return readableToBuffer(body, this.maxMediaBytes, tooLarge);
   }
 
-  async postMessage(
+  postMessage(
     threadId: string,
     message: LinePostableMessage
+  ): Promise<RawMessage<LineEvent>> {
+    return this.send(threadId, message);
+  }
+
+  /**
+   * Sends `message` as a native LINE quote of `messageId` when LINE allows it:
+   * the target is an inbound text, image, video, or sticker message the
+   * adapter has seen, and `message` renders to text or a sticker. Anything
+   * else goes out unquoted.
+   */
+  async reply(
+    threadId: string,
+    messageId: string,
+    message: LinePostableMessage
+  ): Promise<RawMessage<LineEvent>> {
+    const quoteToken = await this.findQuoteToken(threadId, messageId);
+    if (quoteToken === undefined) {
+      this.logger.debug("No quote token for this message; sending unquoted", {
+        messageId,
+        threadId,
+      });
+    }
+    return this.send(threadId, message, quoteToken);
+  }
+
+  private async send(
+    threadId: string,
+    message: LinePostableMessage,
+    quoteToken?: string
   ): Promise<RawMessage<LineEvent>> {
     const { sourceId, sourceType } = this.decodeThreadId(threadId);
 
@@ -727,7 +1070,15 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       });
     }
 
-    const lineMessages = toLineMessages(message, this.converter);
+    const converted = toLineMessages(message, this.converter);
+    const lineMessages =
+      quoteToken === undefined ? converted : quoteFirst(converted, quoteToken);
+    if (quoteToken !== undefined && lineMessages === converted) {
+      this.logger.debug(
+        "Not using the stored quote token: LINE cannot quote this message type, or it carries its own",
+        { threadId, type: converted[0]?.type }
+      );
+    }
 
     if (sourceType === "user" && lineMessages.some(hasMentionSubstitution)) {
       throw new ValidationError(
@@ -846,7 +1197,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       }
 
       if (!isInvalidReplyTokenError(error)) {
-        throw error;
+        throw toAdapterError(error);
       }
 
       this.logger.warn("Reply token rejected, falling back to push", {
@@ -897,11 +1248,14 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     );
   }
 
-  private async callLine<T>(fn: () => Promise<T>): Promise<T> {
+  private async callLine<T>(
+    fn: () => Promise<T>,
+    resource?: LineResource
+  ): Promise<T> {
     try {
       return await fn();
     } catch (error) {
-      throw toRateLimitError(error) ?? error;
+      throw toAdapterError(error, resource);
     }
   }
 
@@ -1160,6 +1514,28 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         metadata: {},
       };
     }
+  }
+
+  /**
+   * Marks a message, and every earlier message in its chat, as read. LINE
+   * only allows this when Chat is turned on for the official account.
+   */
+  async markAsRead(
+    _threadId: string,
+    messageId: string,
+    message?: Message<LineEvent>
+  ): Promise<void> {
+    const markAsReadToken = readMarkAsReadToken(message?.raw);
+    if (markAsReadToken === undefined) {
+      throw new ValidationError(
+        "line",
+        `LINE has no read token for message ${messageId}. Pass the inbound message itself, such as thread.markAsRead(message), because LINE only sends a token on a message event.`
+      );
+    }
+
+    await this.callLine(() =>
+      this.client.markMessagesAsReadByToken({ markAsReadToken })
+    );
   }
 
   /**

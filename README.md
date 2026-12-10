@@ -84,6 +84,20 @@ LINE does not bill Reply API calls, but each Push API call counts against the ch
 
 When your bot answers an inbound message, the adapter sends the reply through the Reply API. LINE gives each event its own reply token, which works once and expires within a minute, so the adapter keeps every unused token for a conversation and spends the newest first, since it has the most time left. Three messages that arrive together can get three free replies. Once the tokens are used up or expired, sends use the Push API. You don't need to change any adapter code.
 
+### Errors from LINE
+
+When LINE refuses a call, the adapter throws the Chat SDK's shared error for the status, so error handling written for other adapters works on LINE too:
+
+| LINE status | Error                   | `code`              |
+| ----------- | ----------------------- | ------------------- |
+| 400         | `ValidationError`       | `VALIDATION_ERROR`  |
+| 401         | `AuthenticationError`   | `AUTH_FAILED`       |
+| 403         | `PermissionError`       | `PERMISSION_DENIED` |
+| 404         | `ResourceNotFoundError` | `NOT_FOUND`         |
+| 429         | `AdapterRateLimitError` | `RATE_LIMITED`      |
+
+Each message ends with LINE's reason. A 400 also names each field LINE flagged, such as `messages[0].text: May not be empty`. `error.cause` is the LINE SDK's `HTTPFetchError`, with the status, headers, and body. Branch on `error.code`, or import the classes from `@chat-adapter/shared` for `instanceof`. Any other status, such as a 500, reaches your code as the `HTTPFetchError` itself. A 400 for an expired or used reply token never reaches you, because the adapter sends the message through the Push API instead.
+
 ### Streaming replies
 
 LINE cannot edit a sent message, so `thread.post()` with a text stream, such as an AI SDK `textStream`, cannot grow a message in place. The adapter collects the whole stream and renders it like a Markdown postable. It then sends as many text messages as LINE's 5000-character limit needs, five to a request. The first request goes through the free Reply API when a reply token is fresh. The adapter drops nothing, however long the reply. If the stream fails partway, the adapter sends the text it has collected so far and then rethrows the stream's error, so the user keeps the partial reply and your handler still sees the failure. In a 1:1 chat, LINE's loading animation shows while the adapter collects the stream, renewed every 15 seconds until the stream ends. Call `thread.startTyping()` as well when your handler does other work before it starts streaming.
@@ -124,9 +138,43 @@ bot.onSubscribedMessage(async (thread, message) => {
 });
 ```
 
+#### Messaging a user first
+
+`openDM(userId)` returns the thread ID of the 1:1 chat with a LINE user, so the bot can write first, such as a reminder from a cron job:
+
+```typescript
+const threadId = await bot.getAdapter("line").openDM(userId);
+await bot.thread(threadId).post("Your order has shipped");
+```
+
+`bot.thread()` needs `chat` 4.27.0 or later. On earlier versions, post with `bot.channel(threadId).post()`, since each LINE chat is its own channel.
+
+Call the adapter, not `bot.openDM()`. The Chat SDK picks an adapter from the user ID's format and does not recognize LINE user IDs, so `bot.openDM()` and `bot.getUser()` throw a `ChatError` with code `UNKNOWN_USER_ID_FORMAT`.
+
+The message goes out over the Push API, so it counts against the monthly quota. LINE delivers it only to a user who has added the bot as a friend and not blocked it. `openDM` throws a `ValidationError` for an ID that is not a LINE user ID, such as a group ID. If the adapter has not learned the bot's own ID yet, `openDM` fetches it from LINE first.
+
+#### Looking up a user
+
+`bot.getAdapter("line").getUser(userId)` returns the user's LINE profile:
+
+- `fullName` is the LINE display name.
+- `avatarUrl` is the profile picture, unset when the user has none.
+- `userId` and `userName` are both the user ID, because LINE has no handle. `userName` matches `message.author.userName`.
+- `isBot` is `false`. There is no `email`, because LINE does not share one.
+
+It returns `null` when LINE will not share the profile: the user has not added the bot as a friend, has blocked it, or has not consented. See [Get profile](https://developers.line.biz/en/reference/messaging-api/#get-profile). Other errors from LINE throw as listed under [Errors from LINE](#errors-from-line), so a rate limit throws `AdapterRateLimitError`. It works on any `chat` version, because you call it on the adapter directly.
+
 ### Typing indicator
 
 `thread.startTyping()` shows LINE's loading animation in a 1:1 chat for up to 20 seconds, or until the bot's next message arrives. LINE has no typing indicator in groups or rooms, so the call does nothing there. The call returns without waiting for LINE, so your handler starts its real work at once. The bot's next message waits for the request, so the animation never reappears after the reply. A failed request is logged at debug level and never throws. While `thread.post()` collects a stream, the adapter renews the animation until the stream ends.
+
+### Read receipts
+
+`await thread.markAsRead()` inside a handler marks the message the handler is running for as read, and `thread.markAsRead(message)` marks a given inbound message. Both need `chat` 4.38.0 or later. LINE marks that message and every earlier message in the chat as read, so marking the newest one is enough.
+
+It only has an effect when Chat is turned on in the LINE Official Account Manager's Response settings. With Chat off, LINE marks messages read on its own. See [Mark messages as read](https://developers.line.biz/en/docs/messaging-api/mark-as-read/).
+
+The adapter reads LINE's read token from the message itself and keeps no copy. A string message ID, a postback, or a message LINE sent without a token throws a `ValidationError` before calling LINE. A token LINE refuses comes back as a `ValidationError` with LINE's reason. `LineMessage.markAsReadToken` exposes the token for apps that call LINE directly.
 
 ### What LINE cannot do
 
@@ -148,7 +196,19 @@ LINE displays no Markdown, so the adapter renders Markdown and AST postables as 
 
 ### Quoted replies
 
-Every inbound text, image, video, and sticker message carries a `quoteToken`. Pass it back on a text postable to quote that message natively:
+With `chat` 4.38.0 or later, `thread.reply(message, content)` quotes `message` natively:
+
+```typescript
+bot.onNewMention(async (thread, message) => {
+  await thread.reply(message, "Got it");
+});
+```
+
+LINE issues a quote token for inbound text, image, video, and sticker messages, and accepts one on text and sticker replies. A reply that renders to text or a sticker quotes its target. A card, Flex Message, image, video, audio, or location reply is sent unquoted, because LINE cannot quote from those. A reply to a message the adapter has no token for, such as the bot's own message, is sent unquoted too. None of these throw.
+
+The adapter keeps each inbound quote token in your state adapter for seven days, keyed by thread and message, so any instance of your bot can quote it. That is one extra state write per quotable inbound message.
+
+Every inbound text, image, video, and sticker message also carries its `quoteToken` itself. Passing it on a text postable is the explicit form, and an explicit `quoteToken` wins over the one `thread.reply()` looks up:
 
 ```typescript
 import { LineMessage, linePostable } from "chat-adapter-line";
@@ -254,7 +314,7 @@ The Chat SDK's `emoji` helper (`emoji.thumbs_up`) is a different, Unicode-based 
 
 ### Flex Messages
 
-A Chat SDK `card` element renders as a single bubble, with every card element in it, from fields and tables to charts and link buttons. A `flex` postable covers the rest of the Flex schema, including carousels, URI and datetime-picker actions, colors, and custom layout. The adapter sends `contents` to LINE untouched:
+A Chat SDK `card` element renders as a single bubble, with every card element in it, from fields and tables to charts and link buttons. Post `{ card, fallbackText }` to choose the text LINE shows in the notification and the chat list. Without it, the adapter builds that text from the card's title and content. A `flex` postable covers the rest of the Flex schema, including carousels, URI and datetime-picker actions, colors, and custom layout. The adapter sends `contents` to LINE untouched:
 
 ```typescript
 await thread.post(
@@ -398,7 +458,15 @@ if (set) {
 
 The attachment itself now carries what the Chat SDK has slots for, so code that never touches `message.media` benefits too: `name` is the sender's file name instead of a synthetic one, `size` is the byte count, and `url` points at an externally hosted file. LINE serves its own uploads through an authenticated API rather than a public URL, so `url` stays unset for those and `fetchData()` remains the way to read them. Fetching is still deferred: nothing is downloaded while the webhook is parsed.
 
-LINE needs time to prepare a large video or audio file before it can serve the bytes. Until it finishes, `fetchData()` rejects with an `AdapterError` whose `code` is `CONTENT_NOT_READY`, so catch it and call `fetchData()` again later. For a file the sender's app hosts, `fetchData` is unset and `attachment.url` points at the sender-controlled file, so treat whatever it serves as untrusted input.
+LINE needs time to prepare a large video or audio file before it can serve the bytes. Until it finishes, `fetchData()` rejects with an `AdapterError` whose `code` is `CONTENT_NOT_READY`, so catch it and call `fetchData()` again later.
+
+`fetchData()` reads the content into memory, so it stops at `maxMediaBytes`, 200 MB by default, the largest content LINE documents. Larger content rejects with an `AdapterError` whose `code` is `CONTENT_TOO_LARGE`, before any bytes are read when LINE states the size up front. Raise the limit if your bot handles bigger files:
+
+```typescript
+const adapter = createLineAdapter({ maxMediaBytes: 500 * 1024 * 1024 });
+```
+
+For a file the sender's app hosts, `fetchData` is unset and `attachment.url` points at the sender-controlled file, so treat whatever it serves as untrusted input.
 
 ### Images and videos
 
@@ -548,6 +616,31 @@ bot.onMemberJoinedChannel(async (event) => {
 
 LINE sends one reply token per event, so the first post for that event goes out over the free Reply API. A later post, such as the second welcome when two people join at once, uses another unused token from the same conversation when one is still fresh, and otherwise goes out over the quota-metered Push API. Unlike `onLifecycleEvent()`, this handler never sees a redelivered or standby-mode event, because the Chat SDK does not deduplicate and a repeated welcome annoys people. `leave` and `memberLeft` are not routed, so use `onLifecycleEvent()` for them.
 
+### Unsent messages
+
+When a user unsends a message, LINE sends an `unsend` event and asks bots to make sure the message [can't be seen or used in the future](https://developers.line.biz/en/docs/messaging-api/receiving-messages/#webhook-unsend-message). The adapter hands that event to the Chat SDK's `bot.onMessageDeleted()`. This needs `chat` 4.37.0 or later. On earlier versions the adapter drops the event, as it always did.
+
+`event.messageId` is LINE's message ID, not the `message.id` your message handler saw. A message's `id` is its webhook event ID, and LINE names an unsent message only by its own ID. Keep LINE's ID when you store a message, then delete by it:
+
+```typescript
+import type { LineMessageEvent } from "chat-adapter-line";
+
+bot.onSubscribedMessage(async (thread, message) => {
+  const lineMessageId = (message.raw as LineMessageEvent).message.id;
+  await db.saveMessage({ lineMessageId, text: message.text });
+});
+
+bot.onMessageDeleted(async (event) => {
+  if (event.adapter.name === "line") {
+    await db.deleteMessage({ lineMessageId: event.messageId });
+  }
+});
+```
+
+`event.threadId` and `event.channelId` name the conversation the message was sent in, `event.deletedAt` is when the user unsent it, and `event.raw` is LINE's untouched event. The event has no `previousMessage`, because LINE sends no content with an unsend. Redelivered and standby-mode unsends are delivered too, as lifecycle events are, so make the delete safe to run twice. A handler that throws is logged and does not change the webhook response.
+
+The Chat SDK's own thread history still keeps the unsent text, and `thread.messages` returns it until that history expires, after seven days by default. The SDK has no way to delete one message from its history. If unsent text must never reach an AI prompt, build the prompt from your own store rather than from `thread.messages`.
+
 ### Broadcast and multicast
 
 `broadcastMessages()` sends to every follower of the channel and `multicastMessages()` sends to up to 500 user IDs. Both accept a single postable or an array of up to five, reuse the same conversion as `postMessage()`, and never consume a reply token:
@@ -568,7 +661,7 @@ await adapter.multicastMessages(
 
 The adapter forwards `retryKey` as `X-Line-Retry-Key`. Reuse the same key when you retry a request whose outcome you don't know, and LINE delivers it once.
 
-Before calling LINE, the adapter validates user IDs, the retry key, and the five-message limit, and throws instead of truncating. 429 responses become `AdapterRateLimitError`, whose message ends with LINE's reason and whose `cause` is the LINE SDK's error. The returned `requestId` is LINE's `X-Line-Request-Id`, which you can use to reconcile the submission.
+Before calling LINE, the adapter validates user IDs, the retry key, and the five-message limit, and throws instead of truncating. LINE's errors become the shared error classes listed under [Errors from LINE](#errors-from-line). The returned `requestId` is LINE's `X-Line-Request-Id`, which you can use to reconcile the submission.
 
 ## License
 

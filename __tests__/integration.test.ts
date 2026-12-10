@@ -3,8 +3,10 @@ import crypto from "node:crypto";
 import { once } from "node:events";
 import { Readable } from "node:stream";
 
+import { ValidationError } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { Chat } from "chat";
+import type { Message, Thread } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createLineAdapter } from "../src/index.js";
@@ -13,6 +15,7 @@ import type {
   LineLifecycleRawEvent,
   LineMessageEvent,
   LinePostbackEvent,
+  LineUnsendEvent,
 } from "../src/types.js";
 import { installedChatIsAtLeast } from "./chat-version.js";
 
@@ -40,6 +43,7 @@ const mocks = vi.hoisted(() => {
     HTTPFetchError,
     getBotInfo: vi.fn(),
     getMessageContentWithHttpInfo: vi.fn(),
+    markMessagesAsReadByToken: vi.fn(),
     pushMessage: vi.fn(),
     replyMessage: vi.fn(),
     showLoadingAnimation: vi.fn(),
@@ -50,6 +54,7 @@ vi.mock("@line/bot-sdk", () => {
   class MockLineBotClient {
     getBotInfo = mocks.getBotInfo;
     getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
+    markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     pushMessage = mocks.pushMessage;
     replyMessage = mocks.replyMessage;
     showLoadingAnimation = mocks.showLoadingAnimation;
@@ -67,6 +72,7 @@ const CHANNEL_SECRET = "test-secret";
 const BOT_USER_ID = "Ubot00000000000000000000000000000";
 const GROUP_ID = "Cgroup0000000000000000000000000000";
 const SENDER_ID = "Usender000000000000000000000000000";
+const DM_USER_ID = "U1234567890abcdef1234567890abcdef";
 const BOT_MENTION = "@linebot";
 
 const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
@@ -84,6 +90,10 @@ const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
 const FIRST_CHAT_VERSION_WITH_HISTORY = { major: 4, minor: 20 };
 const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
+const FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES = { major: 4, minor: 37 };
+const FIRST_CHAT_VERSION_WITH_READ_RECEIPTS = { major: 4, minor: 38 };
+const FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP = { major: 4, minor: 27 };
+const FIRST_CHAT_VERSION_WITH_REPLIES = { major: 4, minor: 38 };
 
 const chatKeepsThreadHistory = (): boolean =>
   installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_HISTORY);
@@ -97,12 +107,20 @@ const nextEventNumber = (): number => {
 
 const makeGroupTextEvent = (
   text: string,
-  mention?: LineMessageEvent["message"]["mention"]
+  mention?: LineMessageEvent["message"]["mention"],
+  markAsReadToken?: string
 ): LineMessageEvent => {
   const number = nextEventNumber();
   return {
     deliveryContext: { isRedelivery: false },
-    message: { id: `msg-${number}`, mention, text, type: "text" },
+    message: {
+      id: `msg-${number}`,
+      markAsReadToken,
+      mention,
+      quoteToken: `quote-${number}`,
+      text,
+      type: "text",
+    },
     mode: "active",
     replyToken: `reply-token-${number}`,
     source: { groupId: GROUP_ID, type: "group", userId: SENDER_ID },
@@ -176,6 +194,23 @@ const makeMemberJoinedEvent = (
     ...overrides,
   });
 
+const makeUnsendEvent = (
+  messageId: string,
+  overrides: Partial<LineUnsendEvent> = {}
+): LineUnsendEvent => {
+  const number = nextEventNumber();
+  return {
+    deliveryContext: { isRedelivery: false },
+    mode: "active",
+    source: { groupId: GROUP_ID, type: "group", userId: SENDER_ID },
+    timestamp: Date.now(),
+    type: "unsend",
+    unsend: { messageId },
+    webhookEventId: `event-${number}`,
+    ...overrides,
+  };
+};
+
 const createBot = (
   overrides: {
     concurrency?: "queue" | "concurrent";
@@ -209,13 +244,83 @@ const createQueueingBot = () => {
 
 let bot: ReturnType<typeof createBot>;
 
+interface DeletedMessage {
+  adapter: { name: string };
+  channelId: string;
+  deletedAt?: Date;
+  messageId: string;
+  raw: unknown;
+  threadId: string;
+}
+
+/**
+ * `chat` 4.17.0 has no `onMessageDeleted`, so the method is declared here and
+ * joined to whichever `Chat` the installed `chat` exports.
+ */
+type ChatWithDeletes = ReturnType<typeof createBot> & {
+  onMessageDeleted?: (
+    handler: (event: DeletedMessage) => void | Promise<void>
+  ) => void;
+};
+
+const onMessageDeleted = (
+  handler: (event: DeletedMessage) => void | Promise<void>
+): void => {
+  const chat: ChatWithDeletes = bot;
+  chat.onMessageDeleted?.(handler);
+};
+
+/**
+ * `chat` 4.17.0 has no `Thread.markAsRead`, so the method is declared here and
+ * joined to whichever `Thread` the installed `chat` exports.
+ */
+type ThreadWithReadReceipts = Thread & {
+  markAsRead?: (messageId?: string) => Promise<void>;
+};
+
+const markAsRead = async (
+  thread: Thread,
+  messageId?: string
+): Promise<void> => {
+  const readable: ThreadWithReadReceipts = thread;
+  await readable.markAsRead?.(messageId);
+};
+
+/**
+ * `chat` 4.17.0 has no `Thread.reply`, so the method is declared here and
+ * joined to whichever `Thread` the installed `chat` exports.
+ */
+type ThreadWithReplies = Thread & {
+  reply?: (
+    target: Message,
+    message: string | AsyncIterable<string>
+  ) => Promise<unknown>;
+};
+
+const reply = async (
+  thread: Thread,
+  target: Message,
+  message: string | AsyncIterable<string>
+): Promise<void> => {
+  const replying: ThreadWithReplies = thread;
+  await replying.reply?.(target, message);
+};
+
+/**
+ * `chat` 4.17.0 has no `Chat.thread`, so the method is declared here and
+ * joined to whichever `Chat` the installed `chat` exports.
+ */
+type ChatWithThreadLookup = ReturnType<typeof createBot> & {
+  thread?: (threadId: string) => Thread;
+};
+
 const sign = (body: string, secret: string): string =>
   crypto.createHmac("SHA256", secret).update(body).digest("base64");
 
 // Chat runs handlers after the webhook has answered, so wait for them before
 // the caller asserts on what they did.
 const postWebhook = async (
-  events: (LineEvent | LineLifecycleRawEvent)[],
+  events: (LineEvent | LineLifecycleRawEvent | LineUnsendEvent)[],
   signingSecret = CHANNEL_SECRET
 ): Promise<Response> => {
   const body = JSON.stringify({ destination: BOT_USER_ID, events });
@@ -332,6 +437,42 @@ describe("LINE adapter inside a real Chat", () => {
       messages: [{ text: "second", type: "text" }],
       to: GROUP_ID,
     });
+  });
+
+  describe("openDM", () => {
+    beforeEach(async () => {
+      // A webhook initializes Chat on its own; a bot that only sends gets no
+      // webhook, so it connects the state adapter itself.
+      await bot.initialize();
+    });
+
+    const expectPushedReminder = (): void => {
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "reminder", type: "text" }],
+        to: DM_USER_ID,
+      });
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+    };
+
+    it("pushes a message the bot sends first to the channel openDM names", async () => {
+      const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
+
+      await bot.channel(threadId).post("reminder");
+
+      expectPushedReminder();
+    });
+
+    it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_THREAD_LOOKUP))(
+      "pushes a message the bot sends first to the thread openDM returns",
+      async () => {
+        const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
+        const chat: ChatWithThreadLookup = bot;
+
+        await chat.thread?.(threadId).post("reminder");
+
+        expectPushedReminder();
+      }
+    );
   });
 
   it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_CONCURRENCY))(
@@ -654,6 +795,240 @@ describe("LINE adapter inside a real Chat", () => {
         "memberJoined:active:true",
         "join:standby:false",
       ]);
+    });
+  });
+
+  describe("thread.reply", () => {
+    const repliesRun = installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_REPLIES);
+
+    it.runIf(repliesRun)(
+      "quotes the message it answers with that event's reply token",
+      async () => {
+        bot.onNewMention(async (thread, message) => {
+          await reply(thread, message, "got it");
+        });
+        const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+        await postWebhook([event]);
+
+        expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [
+            {
+              quoteToken: event.message.quoteToken,
+              text: "got it",
+              type: "text",
+            },
+          ],
+          replyToken: event.replyToken,
+        });
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    it.runIf(repliesRun)("quotes a streamed reply", async () => {
+      bot.onNewMention(async (thread, message) => {
+        await reply(thread, message, streamOf("a", "b"));
+      });
+      const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+      await postWebhook([event]);
+
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [
+          { quoteToken: event.message.quoteToken, text: "ab", type: "text" },
+        ],
+        replyToken: event.replyToken,
+      });
+    });
+
+    it("quotes from another instance that shares the state adapter", async () => {
+      const state = createMemoryState();
+      bot = createBot({ state });
+      const received: { messageId: string; threadId: string }[] = [];
+      bot.onNewMention((thread, message) => {
+        received.push({ messageId: message.id, threadId: thread.id });
+      });
+      const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+      await postWebhook([event]);
+      const [target] = received;
+      if (!target) {
+        throw new Error("The mention never reached the handler");
+      }
+
+      const other = createBot({ state });
+      await other.initialize();
+      await other
+        .getAdapter("line")
+        .reply(target.threadId, target.messageId, "from another instance");
+
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [
+          {
+            quoteToken: event.message.quoteToken,
+            text: "from another instance",
+            type: "text",
+          },
+        ],
+        to: GROUP_ID,
+      });
+    });
+  });
+
+  describe("markAsRead", () => {
+    const readReceiptsRun = installedChatIsAtLeast(
+      FIRST_CHAT_VERSION_WITH_READ_RECEIPTS
+    );
+
+    beforeEach(() => {
+      mocks.markMessagesAsReadByToken.mockReset().mockResolvedValue({});
+    });
+
+    it.runIf(readReceiptsRun)(
+      "marks the message the handler runs for with its LINE read token",
+      async () => {
+        bot.onNewMention(async (thread) => {
+          await markAsRead(thread);
+        });
+
+        await postWebhook([
+          makeGroupTextEvent(`${BOT_MENTION} hello`, botMention, "read-1"),
+        ]);
+
+        expect(mocks.markMessagesAsReadByToken).toHaveBeenCalledExactlyOnceWith(
+          { markAsReadToken: "read-1" }
+        );
+      }
+    );
+
+    it.runIf(readReceiptsRun)(
+      "rejects a bare message ID without calling LINE",
+      async () => {
+        const rejections: unknown[] = [];
+        bot.onNewMention(async (thread, message) => {
+          await markAsRead(thread, message.id).catch((error: unknown) => {
+            rejections.push(error);
+          });
+        });
+
+        await postWebhook([
+          makeGroupTextEvent(`${BOT_MENTION} hello`, botMention, "read-1"),
+        ]);
+
+        expect(rejections).toHaveLength(1);
+        expect(rejections[0]).toBeInstanceOf(ValidationError);
+        expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("onMessageDeleted", () => {
+    const deletesRun = installedChatIsAtLeast(
+      FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES
+    );
+
+    it.runIf(deletesRun)(
+      "reports an unsent message by LINE's message ID in the thread it was sent to",
+      async () => {
+        const threads: string[] = [];
+        const deleted: DeletedMessage[] = [];
+        bot.onNewMention((thread) => {
+          threads.push(thread.id);
+        });
+        onMessageDeleted((event) => {
+          deleted.push(event);
+        });
+        const message = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+        const unsend = makeUnsendEvent(message.message.id);
+
+        await postWebhook([message]);
+        const response = await postWebhook([unsend]);
+
+        expect(response.status).toBe(200);
+        expect(threads).toEqual([GROUP_CHANNEL_ID]);
+        expect(deleted).toHaveLength(1);
+        const [event] = deleted;
+        expect(event?.messageId).toBe(message.message.id);
+        expect(event?.threadId).toBe(threads[0]);
+        expect(event?.channelId).toBe(threads[0]);
+        expect(event?.adapter.name).toBe("line");
+        expect(event?.deletedAt).toEqual(new Date(unsend.timestamp));
+        expect(event?.raw).toEqual(unsend);
+      }
+    );
+
+    it.runIf(deletesRun)(
+      "still reports redelivered and standby-mode unsends",
+      async () => {
+        const deleted: string[] = [];
+        onMessageDeleted((event) => {
+          deleted.push(event.messageId);
+        });
+
+        await postWebhook([
+          makeUnsendEvent("msg-redelivered", {
+            deliveryContext: { isRedelivery: true },
+          }),
+          makeUnsendEvent("msg-standby", { mode: "standby" }),
+        ]);
+
+        expect(deleted).toEqual(["msg-redelivered", "msg-standby"]);
+      }
+    );
+
+    it.runIf(deletesRun)(
+      "keeps an unsend away from message and lifecycle handlers and sends nothing",
+      async () => {
+        const mentions: string[] = [];
+        const subscribed: string[] = [];
+        const lifecycle: string[] = [];
+        const deleted: string[] = [];
+        bot.onNewMention(async (thread, message) => {
+          mentions.push(message.text);
+          await thread.subscribe();
+        });
+        bot.onSubscribedMessage((_thread, message) => {
+          subscribed.push(message.text);
+        });
+        bot.getAdapter("line").onLifecycleEvent((event) => {
+          lifecycle.push(event.type);
+        });
+        onMessageDeleted((event) => {
+          deleted.push(event.messageId);
+        });
+        const message = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+        await postWebhook([message]);
+        await postWebhook([makeUnsendEvent(message.message.id)]);
+
+        expect(deleted).toEqual([message.message.id]);
+        expect(mentions).toEqual([`${BOT_MENTION} hello`]);
+        expect(subscribed).toEqual([]);
+        expect(lifecycle).toEqual([]);
+        expect(mocks.replyMessage).not.toHaveBeenCalled();
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    it.runIf(deletesRun)("answers 200 when the handler throws", async () => {
+      const attempts: string[] = [];
+      onMessageDeleted((event) => {
+        attempts.push(event.messageId);
+        throw new Error("storage is down");
+      });
+
+      const response = await postWebhook([makeUnsendEvent("msg-1")]);
+
+      expect(response.status).toBe(200);
+      expect(attempts).toEqual(["msg-1"]);
+    });
+
+    it("answers 200 and calls no LINE API when nothing handles deletes", async () => {
+      const response = await postWebhook([makeUnsendEvent("msg-1")]);
+
+      expect(response.status).toBe(200);
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+      expect(mocks.showLoadingAnimation).not.toHaveBeenCalled();
     });
   });
 

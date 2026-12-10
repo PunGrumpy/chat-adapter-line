@@ -387,6 +387,24 @@ describe("Flex Messages Utility", () => {
       expect(flexMessage.altText).toBe("a".repeat(1499));
     });
 
+    it("cuts a long fallbackText at 1500 characters without splitting an emoji", () => {
+      const flexMessage = buildFlexMessage(
+        { children: [], title: "Card", type: "card" },
+        `${"a".repeat(1499)}${"👍".repeat(10)}`
+      );
+
+      expect(flexMessage.altText).toBe("a".repeat(1499));
+    });
+
+    it("renders emoji placeholders in fallbackText as Unicode emoji", () => {
+      const flexMessage = buildFlexMessage(
+        { children: [], title: "Card", type: "card" },
+        `${emoji.wave} Order ready`
+      );
+
+      expect(flexMessage.altText).toBe("👋 Order ready");
+    });
+
     it("leaves a caller-built Flex payload's placeholders alone", () => {
       const flex = {
         altText: `${emoji.wave} hi`,

@@ -12,6 +12,12 @@ export interface LineAdapterConfig {
   channelSecret: string;
   userName?: string;
   logger?: Logger;
+  /**
+   * The most bytes `fetchData()` reads for one inbound image, video, audio,
+   * or file before it rejects with `CONTENT_TOO_LARGE`. Defaults to 200 MB,
+   * the largest content LINE documents.
+   */
+  maxMediaBytes?: number;
 }
 
 export interface LineThreadId {
@@ -287,6 +293,25 @@ export interface LineLifecycleEvent {
 export type LineLifecycleHandler = (
   event: LineLifecycleEvent
 ) => void | Promise<void>;
+
+/**
+ * LINE's webhook event for a message its sender unsent. It names the message
+ * by LINE's message ID, which is `raw.message.id` on the original event, not
+ * the webhook event ID a `LineMessage` uses as its `id`.
+ */
+export interface LineUnsendEvent {
+  type: "unsend";
+  timestamp: number;
+  source: LineEventSource;
+  mode: "active" | "standby";
+  webhookEventId: string;
+  deliveryContext: {
+    isRedelivery: boolean;
+  };
+  unsend: {
+    messageId: string;
+  };
+}
 
 export interface LineWebhookPayload {
   destination: string;

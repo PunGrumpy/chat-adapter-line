@@ -1,6 +1,14 @@
 import crypto from "node:crypto";
 
-import { AdapterError, AdapterRateLimitError } from "@chat-adapter/shared";
+import {
+  AdapterError,
+  AdapterRateLimitError,
+  AuthenticationError,
+  PermissionError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "@chat-adapter/shared";
+import { createMemoryState } from "@chat-adapter/state-memory";
 import { HTTPFetchError } from "@line/bot-sdk";
 import type { Message } from "chat";
 import {
@@ -15,6 +23,8 @@ import type { Mock } from "vite-plus/test";
 
 import type { LineAdapter } from "../src/adapter.js";
 import { createLineAdapter } from "../src/index.js";
+import { isRecord } from "../src/lib/guards.js";
+import type { LineAdapterConfig, LineEvent } from "../src/types.js";
 
 const CHANNEL_ACCESS_TOKEN = "test-token";
 const CHANNEL_SECRET = "test-secret";
@@ -40,6 +50,35 @@ const jsonResponse = (
 
 const sentMessagesResponse = (id: string): Response =>
   jsonResponse({ sentMessages: [{ id, quoteToken: `quote-${id}` }] });
+
+interface TrackedBody {
+  closed: () => boolean;
+  pulls: () => number;
+  stream: ReadableStream<Uint8Array>;
+}
+
+const trackedBody = (chunks: string[]): TrackedBody => {
+  const encoder = new TextEncoder();
+  let pulls = 0;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pulls];
+        pulls += 1;
+        if (chunk === undefined) {
+          closed = true;
+          controller.close();
+          return;
+        }
+        controller.enqueue(encoder.encode(chunk));
+      },
+    },
+    // With the default of 1 the stream pulls once before anyone reads it.
+    { highWaterMark: 0 }
+  );
+  return { closed: () => closed, pulls: () => pulls, stream };
+};
 
 const signedWebhook = (message: Record<string, unknown>): Request => {
   const body = JSON.stringify({
@@ -95,21 +134,15 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     return sends;
   };
 
-  const receivedMessage = (): Promise<Message> => {
+  const receivedMessage = (): Promise<Message<LineEvent>> => {
     const [call] = processMessage.mock.calls;
-    const factory = call?.[2] as () => Promise<Message>;
+    const factory = call?.[2] as () => Promise<Message<LineEvent>>;
     return factory();
   };
 
-  beforeEach(async () => {
-    fetchMock = vi.fn<typeof fetch>((input) =>
-      Promise.reject(
-        new Error(
-          `Unexpected fetch ${input instanceof Request ? input.url : String(input)}`
-        )
-      )
-    );
-    vi.stubGlobal("fetch", fetchMock);
+  const startAdapter = async (
+    config: Partial<LineAdapterConfig> = {}
+  ): Promise<void> => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
         basicId: "@bot",
@@ -121,6 +154,8 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     );
 
     processMessage = vi.fn();
+    const state = createMemoryState();
+    await state.connect();
     const logger = {
       debug: vi.fn(),
       error: vi.fn(),
@@ -130,12 +165,26 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     adapter = createLineAdapter({
       channelAccessToken: CHANNEL_ACCESS_TOKEN,
       channelSecret: CHANNEL_SECRET,
+      ...config,
     });
     await adapter.initialize({
       getLogger: () => logger,
+      getState: () => state,
       processAction: vi.fn(),
       processMessage,
     } as never);
+  };
+
+  beforeEach(async () => {
+    fetchMock = vi.fn<typeof fetch>((input) =>
+      Promise.reject(
+        new Error(
+          `Unexpected fetch ${input instanceof Request ? input.url : String(input)}`
+        )
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await startAdapter();
   });
 
   afterEach(() => {
@@ -233,6 +282,14 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     expect(result.id).toBe("pushed-2");
   });
 
+  it("rejects a thread ID with no source ID before any request goes out", async () => {
+    await expect(
+      adapter.postMessage(`line:${BOT_USER_ID}:user:`, "Hello")
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    expect(await sendRequests()).toHaveLength(0);
+  });
+
   it("keeps LINE's reason when a push hits the monthly limit", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ message: "You have reached your monthly limit." }, 429)
@@ -266,6 +323,52 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     expect(rejection).toBeInstanceOf(AdapterRateLimitError);
     expect((rejection as AdapterRateLimitError).retryAfter).toBe(30);
   });
+
+  it.each([
+    {
+      code: "VALIDATION_ERROR",
+      errorClass: ValidationError,
+      reason: "The request body has 1 error(s)",
+      status: 400,
+    },
+    {
+      code: "AUTH_FAILED",
+      errorClass: AuthenticationError,
+      reason:
+        "Authentication failed due to the following reason: invalid token.",
+      status: 401,
+    },
+    {
+      code: "PERMISSION_DENIED",
+      errorClass: PermissionError,
+      reason: "Access to this API is not available for your account",
+      status: 403,
+    },
+    {
+      code: "NOT_FOUND",
+      errorClass: ResourceNotFoundError,
+      reason: "Not found",
+      status: 404,
+    },
+  ])(
+    "turns a $status from LINE into $errorClass.name with LINE's reason",
+    async ({ code, errorClass, reason, status }) => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: reason }, status)
+      );
+
+      const rejection: unknown = await adapter
+        .postMessage(THREAD_ID, "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(errorClass);
+      const mapped = rejection as AdapterError;
+      expect(mapped).toMatchObject({ adapter: "line", code });
+      expect(mapped.message.endsWith(`: ${reason}`)).toBe(true);
+      expect(mapped.cause).toBeInstanceOf(HTTPFetchError);
+      expect((mapped.cause as HTTPFetchError).status).toBe(status);
+    }
+  );
 
   it("broadcasts with the retry key and returns LINE's request ID", async () => {
     fetchMock.mockResolvedValueOnce(
@@ -311,6 +414,197 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     });
   });
 
+  describe("getUser", () => {
+    it("reads the user's profile from LINE", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({
+          displayName: "Alice",
+          language: "en",
+          pictureUrl: "https://profile.line-scdn.net/alice",
+          statusMessage: "Hello",
+          userId: USER_ID,
+        })
+      );
+
+      const user = await adapter.getUser(USER_ID);
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        method: "GET",
+        url: `https://api.line.me/v2/bot/profile/${USER_ID}`,
+      });
+      expect(requests[0]?.headers.get("authorization")).toBe(
+        `Bearer ${CHANNEL_ACCESS_TOKEN}`
+      );
+      expect(user).toEqual({
+        avatarUrl: "https://profile.line-scdn.net/alice",
+        fullName: "Alice",
+        isBot: false,
+        userId: USER_ID,
+        userName: USER_ID,
+      });
+    });
+
+    it("returns null when LINE answers 404 for the profile", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: "Not found" }, 404)
+      );
+
+      await expect(adapter.getUser(USER_ID)).resolves.toBeNull();
+    });
+  });
+
+  describe("reply", () => {
+    const media = {
+      originalContentUrl: "https://example.com/original.jpg",
+      previewImageUrl: "https://example.com/preview.jpg",
+    };
+
+    // Runs the factory the Chat SDK would run, which stores the quote token.
+    const receiveQuotable = async (): Promise<Message<LineEvent>> => {
+      await adapter.handleWebhook(
+        signedWebhook({
+          id: "msg-1",
+          quoteToken: "qt-1",
+          text: "hi",
+          type: "text",
+        })
+      );
+      return receivedMessage();
+    };
+
+    const repliedMessages = async (): Promise<unknown> => {
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        body: { replyToken: REPLY_TOKEN },
+        method: "POST",
+        url: "https://api.line.me/v2/bot/message/reply",
+      });
+      const body = requests[0]?.body;
+      return isRecord(body) ? body.messages : undefined;
+    };
+
+    it.each([
+      ["text", "Got it", { text: "Got it", type: "text" }],
+      [
+        "textV2",
+        {
+          emojis: [
+            { emojiId: "001", index: 7, productId: "5ac1bfd5040ab15980c9b435" },
+          ],
+          text: "Got it $",
+        },
+        { text: "Got it {emoji0}", type: "textV2" },
+      ],
+      [
+        "sticker",
+        { sticker: { packageId: "446", stickerId: "1988" } },
+        { packageId: "446", stickerId: "1988", type: "sticker" },
+      ],
+    ])(
+      "sends the quote token on message type %s",
+      async (_type, postable, sent) => {
+        const message = await receiveQuotable();
+        fetchMock.mockResolvedValueOnce(sentMessagesResponse("replied-1"));
+
+        await adapter.reply(THREAD_ID, message.id, postable as never);
+
+        expect(await repliedMessages()).toEqual([
+          expect.objectContaining({ ...sent, quoteToken: "qt-1" }),
+        ]);
+      }
+    );
+
+    it.each([
+      ["flex", { card: { children: [], title: "Card", type: "card" } }],
+      ["image", { image: media }],
+      [
+        "video",
+        {
+          video: { ...media, originalContentUrl: "https://example.com/v.mp4" },
+        },
+      ],
+      [
+        "audio",
+        {
+          audio: {
+            duration: 12_000,
+            originalContentUrl: "https://example.com/a.m4a",
+          },
+        },
+      ],
+      [
+        "location",
+        {
+          location: {
+            address: "Bangkok",
+            latitude: 13.7,
+            longitude: 100.5,
+            title: "Office",
+          },
+        },
+      ],
+    ])("omits the quote token on message type %s", async (type, postable) => {
+      const message = await receiveQuotable();
+      fetchMock.mockResolvedValueOnce(sentMessagesResponse("replied-1"));
+
+      await adapter.reply(THREAD_ID, message.id, postable as never);
+
+      const [sent] = (await repliedMessages()) as Record<string, unknown>[];
+      expect(sent).toMatchObject({ type });
+      expect(sent).not.toHaveProperty("quoteToken");
+    });
+  });
+
+  describe("markAsRead", () => {
+    beforeEach(async () => {
+      await adapter.handleWebhook(
+        signedWebhook({
+          id: "msg-1",
+          markAsReadToken: "read-1",
+          text: "hi",
+          type: "text",
+        })
+      );
+    });
+
+    it("posts the message's read token to LINE's mark-as-read endpoint", async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({}));
+      const message = await receivedMessage();
+
+      await adapter.markAsRead(THREAD_ID, message.id, message);
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        body: { markAsReadToken: "read-1" },
+        method: "POST",
+        url: "https://api.line.me/v2/bot/chat/markAsRead",
+      });
+      expect(requests[0]?.headers.get("authorization")).toBe(
+        `Bearer ${CHANNEL_ACCESS_TOKEN}`
+      );
+    });
+
+    it("keeps LINE's reason when it rejects the read token", async () => {
+      const reason =
+        "Invalid markAsReadToken. Tokens must be used by the bot that received them via Webhook.";
+      fetchMock.mockResolvedValueOnce(jsonResponse({ message: reason }, 400));
+      const message = await receivedMessage();
+
+      const rejection: unknown = await adapter
+        .markAsRead(THREAD_ID, message.id, message)
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ValidationError);
+      expect(
+        (rejection as ValidationError).message.endsWith(`: ${reason}`)
+      ).toBe(true);
+    });
+  });
+
   describe("inbound media", () => {
     beforeEach(async () => {
       await adapter.handleWebhook(
@@ -343,6 +637,23 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(data).toStrictEqual(bytes);
     });
 
+    it("names the media LINE cannot find", async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: "Not found" }, 404)
+      );
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ResourceNotFoundError);
+      expect(rejection).toMatchObject({
+        resourceId: "img1",
+        resourceType: "image content",
+      });
+    });
+
     it("reports CONTENT_NOT_READY while LINE still prepares the file", async () => {
       fetchMock.mockResolvedValueOnce(new Response("", { status: 202 }));
       const message = await receivedMessage();
@@ -353,6 +664,99 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
+    });
+
+    it("reads a still-preparing response to its end so fetch can reuse the connection", async () => {
+      const body = trackedBody(["preparing"]);
+      fetchMock.mockResolvedValueOnce(
+        new Response(body.stream, { status: 202 })
+      );
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
+      expect(body.closed()).toBe(true);
+    });
+
+    it("rejects content LINE declares above 200 MB without reading it", async () => {
+      const body = trackedBody(["small"]);
+      fetchMock.mockResolvedValueOnce(
+        new Response(body.stream, {
+          headers: { "content-length": String(200 * 1024 * 1024 + 1) },
+          status: 200,
+        })
+      );
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+      expect(body.pulls()).toBe(0);
+    });
+
+    describe("with a small maxMediaBytes", () => {
+      beforeEach(async () => {
+        await startAdapter({ maxMediaBytes: 10 });
+        await adapter.handleWebhook(
+          signedWebhook({
+            contentProvider: { type: "line" },
+            id: "img1",
+            type: "image",
+          })
+        );
+      });
+
+      it("stops reading a body that grows past the limit", async () => {
+        const chunks = Array.from({ length: 100 }, () => "01234");
+        const body = trackedBody(chunks);
+        fetchMock.mockResolvedValueOnce(
+          new Response(body.stream, { status: 200 })
+        );
+        const message = await receivedMessage();
+
+        const rejection: unknown = await message.attachments[0]
+          ?.fetchData?.()
+          .catch((error: unknown) => error);
+
+        expect(rejection).toBeInstanceOf(AdapterError);
+        expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+        expect(body.pulls()).toBeLessThan(chunks.length);
+      });
+
+      it("rejects a declared size over the limit before reading", async () => {
+        const body = trackedBody(["01234567890"]);
+        fetchMock.mockResolvedValueOnce(
+          new Response(body.stream, {
+            headers: { "content-length": "11" },
+            status: 200,
+          })
+        );
+        const message = await receivedMessage();
+
+        const rejection: unknown = await message.attachments[0]
+          ?.fetchData?.()
+          .catch((error: unknown) => error);
+
+        expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+        expect(body.pulls()).toBe(0);
+      });
+
+      it("returns a body exactly at the limit", async () => {
+        fetchMock.mockResolvedValueOnce(
+          new Response("0123456789", { status: 200 })
+        );
+        const message = await receivedMessage();
+
+        const data = await message.attachments[0]?.fetchData?.();
+
+        expect(data?.toString()).toBe("0123456789");
+      });
     });
   });
 });

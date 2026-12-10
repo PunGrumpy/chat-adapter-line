@@ -152,6 +152,55 @@ describe("toLineMessages", () => {
     expect(message).toMatchObject({ altText: "Card", type: "flex" });
   });
 
+  it("uses a card's fallbackText as the flex altText", () => {
+    const messages = toLineMessages(
+      {
+        card: { children: [], title: "Card", type: "card" },
+        fallbackText: "Order #42 is ready",
+      },
+      converter
+    );
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      altText: "Order #42 is ready",
+      type: "flex",
+    });
+  });
+
+  it("builds the altText from the card when fallbackText is blank", () => {
+    const [message] = toLineMessages(
+      {
+        card: { children: [], title: "Card", type: "card" },
+        fallbackText: "   ",
+      },
+      converter
+    );
+
+    expect(message).toMatchObject({ altText: "Card", type: "flex" });
+  });
+
+  it("ignores a fallbackText that is not a string", () => {
+    const [message] = toLineMessages(
+      {
+        card: { children: [], title: "Card", type: "card" },
+        fallbackText: 42,
+      } as never,
+      converter
+    );
+
+    expect(message).toMatchObject({ altText: "Card", type: "flex" });
+  });
+
+  it("builds the altText from a bare card", () => {
+    const [message] = toLineMessages(
+      { children: [], title: "Card", type: "card" },
+      converter
+    );
+
+    expect(message).toMatchObject({ altText: "Card", type: "flex" });
+  });
+
   it("converts a flex postable to a flex message", () => {
     const contents = {
       body: { contents: [], layout: "vertical", type: "box" },

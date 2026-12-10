@@ -7,8 +7,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   AdapterError,
   AdapterRateLimitError,
+  AuthenticationError,
+  PermissionError,
+  ResourceNotFoundError,
   ValidationError,
 } from "@chat-adapter/shared";
+import { createMemoryState } from "@chat-adapter/state-memory";
 import { LineBotClient } from "@line/bot-sdk";
 import { deriveChannelId, NotImplementedError, parseMarkdown } from "chat";
 import type { Attachment } from "chat";
@@ -61,6 +65,7 @@ const mocks = vi.hoisted(() => {
     getGroupSummary: vi.fn(),
     getMessageContentWithHttpInfo: vi.fn(),
     getProfile: vi.fn(),
+    markMessagesAsReadByToken: vi.fn(),
     multicastWithHttpInfo: vi.fn(),
     pushMessage: vi.fn(),
     replyMessage: vi.fn(),
@@ -75,6 +80,7 @@ vi.mock("@line/bot-sdk", () => {
     getGroupSummary = mocks.getGroupSummary;
     getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
     getProfile = mocks.getProfile;
+    markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     multicastWithHttpInfo = mocks.multicastWithHttpInfo;
     pushMessage = mocks.pushMessage;
     replyMessage = mocks.replyMessage;
@@ -273,6 +279,13 @@ const makeRateLimitError = (
     headers
   );
 };
+
+const makeLineError = (status: number, body?: Record<string, unknown>): Error =>
+  new mocks.HTTPFetchError(
+    `${status} - LINE error`,
+    status,
+    body === undefined ? "" : JSON.stringify(body)
+  );
 
 const acceptedResponse = (requestId?: string) => ({
   body: {},
@@ -2029,6 +2042,135 @@ describe("LineAdapter", () => {
     });
   });
 
+  describe("maxMediaBytes", () => {
+    const DEFAULT_LIMIT = 200 * 1024 * 1024;
+
+    const limitedAdapter = async (
+      maxMediaBytes?: number
+    ): Promise<LineAdapter> => {
+      const limited = new LineAdapter({ ...validConfig, maxMediaBytes });
+      await limited.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+      } as never);
+      return limited;
+    };
+
+    const fetchImage = (limited: LineAdapter): Promise<unknown> => {
+      const event = makeEvent({
+        message: { id: "img-big", type: "image" },
+      } as never);
+      const [attachment] = limited.parseMessage(event).attachments;
+      return attachment.fetchData?.() ?? Promise.resolve();
+    };
+
+    const tooLarge = { adapter: "line", code: "CONTENT_TOO_LARGE" };
+
+    it("rejects before reading when LINE declares more than the limit", async () => {
+      const body = Readable.from([Buffer.from("01234567890")]);
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body,
+        httpResponse: new Response(null, {
+          headers: { "content-length": "11" },
+          status: 200,
+        }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter(10)).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect(rejection).toMatchObject(tooLarge);
+      expect(body.destroyed).toBe(true);
+    });
+
+    it("stops reading once the content passes the limit", async () => {
+      const body = Readable.from(["01234", "56789", "X", "never read"]);
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body,
+        httpResponse: new Response(null, { status: 200 }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter(10)).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect(rejection).toMatchObject(tooLarge);
+      expect(body.destroyed).toBe(true);
+    });
+
+    it("returns content exactly at the limit", async () => {
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body: Readable.from(["01234", "56789"]),
+        httpResponse: new Response(null, { status: 200 }),
+      });
+
+      const data = await fetchImage(await limitedAdapter(10));
+
+      expect(String(data)).toBe("0123456789");
+    });
+
+    it("rejects content LINE declares above 200 MB by default", async () => {
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body: Readable.from(["small"]),
+        httpResponse: new Response(null, {
+          headers: { "content-length": String(DEFAULT_LIMIT + 1) },
+          status: 200,
+        }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter()).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toMatchObject(tooLarge);
+    });
+
+    it("accepts content LINE declares at exactly 200 MB by default", async () => {
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body: Readable.from(["ok"]),
+        httpResponse: new Response(null, {
+          headers: { "content-length": String(DEFAULT_LIMIT) },
+          status: 200,
+        }),
+      });
+
+      const data = await fetchImage(await limitedAdapter());
+
+      expect(String(data)).toBe("ok");
+    });
+
+    it("reads a still-preparing response to its end so its connection is released", async () => {
+      const body = Readable.from(["partial"]);
+      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
+        body,
+        httpResponse: new Response(null, { status: 202 }),
+      });
+
+      const rejection = await fetchImage(await limitedAdapter()).catch(
+        (error: unknown) => error
+      );
+
+      expect(rejection).toMatchObject({ code: "CONTENT_NOT_READY" });
+      expect(body.readableEnded).toBe(true);
+    });
+
+    it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+      "rejects maxMediaBytes %s",
+      (value) => {
+        expect(
+          () => new LineAdapter({ ...validConfig, maxMediaBytes: value })
+        ).toThrow(ValidationError);
+      }
+    );
+  });
+
   describe("postMessage", () => {
     beforeEach(async () => {
       await adapter.initialize({
@@ -2284,7 +2426,7 @@ describe("LineAdapter", () => {
 
       await expect(
         adapter.postMessage("line:bot-123:user:u-123", "Hello")
-      ).rejects.toThrow("400");
+      ).rejects.toBeInstanceOf(ValidationError);
 
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
@@ -2534,6 +2676,160 @@ describe("LineAdapter", () => {
 
       expect(mocks.replyMessage).toHaveBeenCalledOnce();
       expect(mocks.pushMessage).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("LINE errors", () => {
+    beforeEach(async () => {
+      await adapter.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+        processAction: vi.fn(),
+        processMessage: vi.fn(),
+      } as never);
+    });
+
+    it.each([
+      {
+        code: "VALIDATION_ERROR",
+        errorClass: ValidationError,
+        reason: "The request body has 1 error(s)",
+        status: 400,
+      },
+      {
+        code: "AUTH_FAILED",
+        errorClass: AuthenticationError,
+        reason:
+          "Authentication failed. Confirm that the access token in the authorization header is valid.",
+        status: 401,
+      },
+      {
+        code: "PERMISSION_DENIED",
+        errorClass: PermissionError,
+        reason: "Access to this API is not available for your account",
+        status: 403,
+      },
+      {
+        code: "NOT_FOUND",
+        errorClass: ResourceNotFoundError,
+        reason: "Not found",
+        status: 404,
+      },
+    ])(
+      "turns a $status into $errorClass.name with LINE's reason",
+      async ({ code, errorClass, reason, status }) => {
+        const failure = makeLineError(status, { message: reason });
+        mocks.pushMessage.mockRejectedValueOnce(failure);
+
+        const rejection: unknown = await adapter
+          .postMessage("line:bot-123:user:u-123", "Hello")
+          .catch((error: unknown) => error);
+
+        expect(rejection).toBeInstanceOf(errorClass);
+        expect(rejection).toMatchObject({
+          adapter: "line",
+          cause: failure,
+          code,
+        });
+        expect((rejection as Error).message.endsWith(`: ${reason}`)).toBe(true);
+      }
+    );
+
+    it("names each field LINE flagged in a 400", async () => {
+      mocks.pushMessage.mockRejectedValueOnce(
+        makeLineError(400, {
+          details: [
+            { message: "May not be empty", property: "messages[0].text" },
+            {
+              message:
+                "Must be one of the following values: [text, image, video, audio, location, sticker, template, imagemap]",
+              property: "messages[1].type",
+            },
+          ],
+          message: "The request body has 2 error(s)",
+        })
+      );
+
+      const rejection: unknown = await adapter
+        .postMessage("line:bot-123:user:u-123", "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ValidationError);
+      const { message } = rejection as ValidationError;
+      expect(message).toContain("The request body has 2 error(s)");
+      expect(message).toContain("messages[0].text: May not be empty");
+      expect(message).toContain("messages[1].type: Must be one of");
+    });
+
+    it("keeps the class's own message when LINE sends no reason", async () => {
+      mocks.pushMessage.mockRejectedValueOnce(makeLineError(401));
+
+      const rejection: unknown = await adapter
+        .postMessage("line:bot-123:user:u-123", "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(AuthenticationError);
+      expect((rejection as AuthenticationError).message).toBe(
+        "Authentication failed for line"
+      );
+    });
+
+    it("passes any other status through untouched", async () => {
+      const failure = makeLineError(500, { message: "Internal error" });
+      mocks.pushMessage.mockRejectedValueOnce(failure);
+
+      const promise = adapter.postMessage("line:bot-123:user:u-123", "Hello");
+
+      await expect(promise).rejects.toBe(failure);
+    });
+
+    it("says which media could not be found", async () => {
+      mocks.getMessageContentWithHttpInfo.mockRejectedValueOnce(
+        makeLineError(404, { message: "not found" })
+      );
+      const event = makeEvent({
+        message: { id: "img-404", type: "image" },
+      } as never);
+      const [attachment] = adapter.parseMessage(event).attachments;
+
+      const promise = attachment.fetchData?.();
+
+      await expect(promise).rejects.toBeInstanceOf(ResourceNotFoundError);
+      await expect(promise).rejects.toMatchObject({
+        resourceId: "img-404",
+        resourceType: "image content",
+      });
+    });
+
+    it("maps a refused broadcast to PermissionError", async () => {
+      mocks.broadcastWithHttpInfo.mockRejectedValueOnce(
+        makeLineError(403, {
+          message: "Access to this API is not available for your account",
+        })
+      );
+
+      await expect(adapter.broadcastMessages("hi")).rejects.toBeInstanceOf(
+        PermissionError
+      );
+    });
+
+    it("still falls back to push when the reply token is rejected", async () => {
+      await seedReplyToken(adapter, { replyToken: "stale-reply-token" });
+      mocks.replyMessage.mockRejectedValueOnce(makeReplyTokenError());
+      mocks.pushMessage.mockResolvedValueOnce({
+        sentMessages: [{ id: "pushed-1" }],
+      });
+
+      const result = await adapter.postMessage(
+        "line:bot-123:user:u-123",
+        "Hello"
+      );
+
+      expect(result.id).toBe("pushed-1");
     });
   });
 
@@ -2921,6 +3217,17 @@ describe("LineAdapter", () => {
       expect(result.metadata).toEqual({ groupName: "My Group" });
     });
 
+    it("degrades a user thread LINE cannot find instead of throwing", async () => {
+      mocks.getProfile.mockRejectedValueOnce(
+        makeLineError(404, { message: "Not found" })
+      );
+
+      const result = await adapter.fetchThread("line:bot-123:user:u-404");
+
+      expect(result.isDM).toBe(true);
+      expect(result.metadata).toEqual({});
+    });
+
     it("handles group fetch failure gracefully", async () => {
       mocks.getGroupSummary.mockRejectedValue(new Error("Not found"));
 
@@ -3132,6 +3439,220 @@ describe("LineAdapter", () => {
     });
   });
 
+  describe("markAsRead", () => {
+    const DM_THREAD = "line:bot-123:user:u-123";
+
+    const withReadToken = (markAsReadToken?: string): LineMessage =>
+      adapter.parseMessage(
+        makeEvent({
+          message: {
+            id: "msg-1",
+            markAsReadToken,
+            text: "hello",
+            type: "text",
+          },
+        })
+      );
+
+    beforeEach(async () => {
+      await adapter.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+      } as never);
+      mocks.markMessagesAsReadByToken.mockResolvedValue({});
+    });
+
+    it("sends the message's read token to LINE", async () => {
+      const message = withReadToken("read-1");
+
+      await adapter.markAsRead(DM_THREAD, message.id, message);
+
+      expect(mocks.markMessagesAsReadByToken).toHaveBeenCalledExactlyOnceWith({
+        markAsReadToken: "read-1",
+      });
+    });
+
+    it("reads the token from a plain copy of the message, as a queue returns it", async () => {
+      const queued = structuredClone(withReadToken("read-1"));
+
+      await adapter.markAsRead(DM_THREAD, queued.id, queued);
+
+      expect(mocks.markMessagesAsReadByToken).toHaveBeenCalledExactlyOnceWith({
+        markAsReadToken: "read-1",
+      });
+    });
+
+    it("rejects a bare message ID without calling LINE", async () => {
+      const rejection: unknown = await adapter
+        .markAsRead(DM_THREAD, "msg-9")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ValidationError);
+      expect((rejection as ValidationError).message).toContain("msg-9");
+      expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+    });
+
+    it("rejects a message LINE sent without a read token", async () => {
+      const message = withReadToken();
+
+      await expect(
+        adapter.markAsRead(DM_THREAD, message.id, message)
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+    });
+
+    it("rejects a postback, which carries no read token", async () => {
+      const postback = {
+        id: "evt-pb-1",
+        raw: makePostbackEvent(),
+      } as unknown as LineMessage;
+
+      await expect(
+        adapter.markAsRead(DM_THREAD, postback.id, postback)
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+    });
+
+    it("turns a 429 from LINE into AdapterRateLimitError", async () => {
+      mocks.markMessagesAsReadByToken.mockRejectedValueOnce(
+        new mocks.HTTPFetchError("429 - Too Many Requests", 429, "{}")
+      );
+      const message = withReadToken("read-1");
+
+      await expect(
+        adapter.markAsRead(DM_THREAD, message.id, message)
+      ).rejects.toBeInstanceOf(AdapterRateLimitError);
+    });
+  });
+
+  describe("openDM", () => {
+    const USER_ID = "U1234567890abcdef1234567890abcdef";
+
+    const initialize = (): Promise<void> =>
+      adapter.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+      } as never);
+
+    it("returns the DM thread ID for the user", async () => {
+      await initialize();
+
+      const threadId = await adapter.openDM(USER_ID);
+
+      expect(threadId).toBe(`line:bot-123:user:${USER_ID}`);
+      expect(adapter.decodeThreadId(threadId)).toMatchObject({
+        sourceId: USER_ID,
+        sourceType: "user",
+      });
+      expect(adapter.isDM(threadId)).toBe(true);
+    });
+
+    it("fetches the bot's ID once when the adapter has not seen it yet", async () => {
+      const first = await adapter.openDM(USER_ID);
+      const second = await adapter.openDM(USER_ID);
+
+      expect(first).toBe(`line:bot-123:user:${USER_ID}`);
+      expect(second).toBe(first);
+      expect(mocks.getBotInfo).toHaveBeenCalledOnce();
+    });
+
+    it("passes on a rate limit from fetching the bot's ID", async () => {
+      mocks.getBotInfo.mockRejectedValueOnce(makeRateLimitError());
+
+      await expect(adapter.openDM(USER_ID)).rejects.toBeInstanceOf(
+        AdapterRateLimitError
+      );
+    });
+
+    it.each(["C1234567890abcdef1234567890abcdef", "", "u-123"])(
+      "rejects %j, which is not a LINE user ID, without calling LINE",
+      async (userId) => {
+        await expect(adapter.openDM(userId)).rejects.toBeInstanceOf(
+          ValidationError
+        );
+        expect(mocks.getBotInfo).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("getUser", () => {
+    const USER_ID = "U1234567890abcdef1234567890abcdef";
+
+    it("returns the user's LINE display name and picture", async () => {
+      mocks.getProfile.mockResolvedValueOnce({
+        displayName: "Alice",
+        pictureUrl: "https://profile.line-scdn.net/alice",
+        userId: USER_ID,
+      });
+
+      await expect(adapter.getUser(USER_ID)).resolves.toEqual({
+        avatarUrl: "https://profile.line-scdn.net/alice",
+        fullName: "Alice",
+        isBot: false,
+        userId: USER_ID,
+        userName: USER_ID,
+      });
+      expect(mocks.getProfile).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it("leaves the avatar unset for a user with no profile picture", async () => {
+      mocks.getProfile.mockResolvedValueOnce({
+        displayName: "Bob",
+        userId: USER_ID,
+      });
+
+      const user = await adapter.getUser(USER_ID);
+
+      expect(user?.fullName).toBe("Bob");
+      expect(user?.avatarUrl).toBeUndefined();
+    });
+
+    it("returns null when LINE will not share the profile", async () => {
+      mocks.getProfile.mockRejectedValueOnce(
+        makeLineError(404, { message: "Not found" })
+      );
+
+      await expect(adapter.getUser(USER_ID)).resolves.toBeNull();
+    });
+
+    it.each([
+      { error: () => makeRateLimitError(), errorClass: AdapterRateLimitError },
+      {
+        error: () => makeLineError(400, { message: "Invalid userId" }),
+        errorClass: ValidationError,
+      },
+    ])(
+      "passes on $errorClass.name instead of returning null",
+      async ({ error, errorClass }) => {
+        mocks.getProfile.mockRejectedValueOnce(error());
+
+        await expect(adapter.getUser(USER_ID)).rejects.toBeInstanceOf(
+          errorClass
+        );
+      }
+    );
+
+    it("asks LINE every time, so a renamed user shows the new name", async () => {
+      mocks.getProfile
+        .mockResolvedValueOnce({ displayName: "Alice", userId: USER_ID })
+        .mockResolvedValueOnce({ displayName: "Alicia", userId: USER_ID });
+
+      const before = await adapter.getUser(USER_ID);
+      const after = await adapter.getUser(USER_ID);
+
+      expect(before?.fullName).toBe("Alice");
+      expect(after?.fullName).toBe("Alicia");
+    });
+  });
+
   describe("getLineClient / getClient", () => {
     it("returns the underlying LINE client", () => {
       const client = adapter.getLineClient();
@@ -3336,6 +3857,195 @@ describe("LineAdapter", () => {
       await expect(
         adapter.multicastMessages([USER_A], "Hi")
       ).rejects.toBeInstanceOf(AdapterRateLimitError);
+    });
+  });
+
+  describe("reply", () => {
+    const threadId = "line:bot-123:user:u-123";
+    let state: ReturnType<typeof createMemoryState>;
+    let processMessage: Mock;
+    let logger: { debug: Mock; error: Mock; info: Mock; warn: Mock };
+
+    // Delivers a message event and runs the factory the way the Chat SDK
+    // does, so its quote token is stored as in production.
+    const deliver = async (
+      overrides: Partial<LineMessageEvent> = {}
+    ): Promise<LineMessage> => {
+      await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events: [makeEvent(overrides)] })
+      );
+      const factory = processMessage.mock.calls.at(
+        -1
+      )?.[2] as () => Promise<LineMessage>;
+      return factory();
+    };
+
+    const repliedMessages = (): unknown[] => {
+      const [[{ messages }]] = mocks.replyMessage.mock.calls;
+      return messages;
+    };
+
+    beforeEach(async () => {
+      state = createMemoryState();
+      await state.connect();
+      processMessage = vi.fn();
+      logger = { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+      await adapter.initialize({
+        getLogger: vi.fn(() => logger),
+        getState: () => state,
+        processAction: vi.fn(),
+        processMessage,
+      } as never);
+      mocks.replyMessage.mockResolvedValue({
+        sentMessages: [{ id: "replied-1" }],
+      });
+      mocks.pushMessage.mockResolvedValue({
+        sentMessages: [{ id: "pushed-1" }],
+      });
+    });
+
+    it("quotes the target message through the Reply API", async () => {
+      const message = await deliver();
+
+      const result = await adapter.reply(threadId, message.id, "hi");
+
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ quoteToken: "qt-1", text: "hi", type: "text" }],
+        replyToken: "reply-1",
+      });
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+      expect(result.id).toBe("replied-1");
+    });
+
+    it("quotes a markdown reply", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, { markdown: "**hi**" });
+
+      expect(repliedMessages()).toEqual([
+        { quoteToken: "qt-1", text: "hi", type: "text" },
+      ]);
+    });
+
+    it("quotes only the first part of a reply split for length", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, "a".repeat(6000));
+
+      expect(repliedMessages()).toEqual([
+        { quoteToken: "qt-1", text: "a".repeat(5000), type: "text" },
+        { text: "a".repeat(1000), type: "text" },
+      ]);
+    });
+
+    it("quotes a sticker reply", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, {
+        sticker: { packageId: "446", stickerId: "1988" },
+      });
+
+      expect(repliedMessages()).toEqual([
+        {
+          packageId: "446",
+          quoteToken: "qt-1",
+          stickerId: "1988",
+          type: "sticker",
+        },
+      ]);
+    });
+
+    it.each([
+      ["a card", { card: { children: [], title: "Card", type: "card" } }],
+      [
+        "an image",
+        {
+          image: {
+            originalContentUrl: "https://example.com/original.jpg",
+            previewImageUrl: "https://example.com/preview.jpg",
+          },
+        },
+      ],
+    ])(
+      "sends %s unquoted, since LINE cannot quote it",
+      async (_label, postable) => {
+        const message = await deliver();
+
+        await adapter.reply(threadId, message.id, postable as never);
+
+        const [sent] = repliedMessages();
+        expect(sent).toBeDefined();
+        expect(sent).not.toHaveProperty("quoteToken");
+      }
+    );
+
+    it("keeps an explicit quote token over the stored one", async () => {
+      const message = await deliver();
+
+      await adapter.reply(threadId, message.id, {
+        quoteToken: "explicit",
+        text: "hi",
+      });
+
+      expect(repliedMessages()).toEqual([
+        { quoteToken: "explicit", text: "hi", type: "text" },
+      ]);
+    });
+
+    it("sends unquoted when the message ID is unknown", async () => {
+      await deliver();
+
+      await adapter.reply(threadId, "evt-unknown", "hi");
+
+      expect(repliedMessages()).toEqual([{ text: "hi", type: "text" }]);
+    });
+
+    it("does not use a quote token in a chat other than its own", async () => {
+      const message = await deliver();
+
+      await adapter.reply("line:bot-123:group:g-1", message.id, "hi");
+
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "hi", type: "text" }],
+        to: "g-1",
+      });
+    });
+
+    it("sends unquoted when the state adapter cannot be read", async () => {
+      const message = await deliver();
+      vi.spyOn(state, "get").mockRejectedValue(new Error("state down"));
+
+      await expect(
+        adapter.reply(threadId, message.id, "hi")
+      ).resolves.toMatchObject({ id: "replied-1" });
+
+      expect(repliedMessages()).toEqual([{ text: "hi", type: "text" }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Failed to read a quote token",
+        expect.objectContaining({ messageId: message.id, threadId })
+      );
+    });
+
+    it("still hands the message on when the quote token cannot be stored", async () => {
+      vi.spyOn(state, "set").mockRejectedValue(new Error("state down"));
+
+      await expect(deliver()).resolves.toMatchObject({
+        id: "evt-1",
+        quoteToken: "qt-1",
+        text: "hello",
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Failed to store a quote token",
+        expect.objectContaining({ messageId: "evt-1", threadId })
+      );
+    });
+
+    it("writes nothing to state for a message without a quote token", async () => {
+      const set = vi.spyOn(state, "set");
+
+      await deliver({ message: { id: "msg-1", text: "hello", type: "text" } });
+
+      expect(set).not.toHaveBeenCalled();
     });
   });
 
@@ -4263,6 +4973,36 @@ describe("LineAdapter", () => {
 
       expect(message.mentions).toEqual([]);
       expect(message.quoteToken).toBe("qt-img");
+    });
+
+    it("carries LINE's read token", () => {
+      const message = adapter.parseMessage(
+        makeEvent({
+          message: {
+            id: "msg-1",
+            markAsReadToken: "read-1",
+            text: "hello",
+            type: "text",
+          },
+        })
+      );
+
+      expect(message.markAsReadToken).toBe("read-1");
+    });
+
+    it("leaves markAsReadToken unset when LINE sends an empty one", () => {
+      const message = adapter.parseMessage(
+        makeEvent({
+          message: {
+            id: "msg-1",
+            markAsReadToken: "",
+            text: "hello",
+            type: "text",
+          },
+        })
+      );
+
+      expect(message.markAsReadToken).toBeUndefined();
     });
 
     it("leaves quoteToken unset when LINE sends none", () => {

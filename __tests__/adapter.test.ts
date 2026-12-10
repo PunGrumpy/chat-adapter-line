@@ -2472,11 +2472,11 @@ describe("LineAdapter", () => {
 
       expect(
         mocks.replyMessage.mock.calls.map(([request]) => request.replyToken)
-      ).toEqual(["reply-1", "reply-2"]);
+      ).toEqual(["reply-2", "reply-1"]);
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });
 
-    it("spends a token put back after a 429 before any newer one", async () => {
+    it("spends a token put back after a 429 on the next send", async () => {
       await adapter.handleWebhook(twoEventWebhook());
       mocks.replyMessage.mockRejectedValueOnce(makeRateLimitError(7));
 
@@ -2487,7 +2487,7 @@ describe("LineAdapter", () => {
 
       expect(mocks.replyMessage).toHaveBeenLastCalledWith({
         messages: [{ text: "second", type: "text" }],
-        replyToken: "reply-1",
+        replyToken: "reply-2",
       });
       expect(mocks.pushMessage).not.toHaveBeenCalled();
     });

@@ -47,13 +47,13 @@ describe("ReplyTokenStore", () => {
     expect(store.take("thread-2")?.token).toBe("token-2");
   });
 
-  it("hands out a thread's tokens oldest first", () => {
+  it("hands out a thread's tokens newest first", () => {
     const store = new ReplyTokenStore();
     store.add("thread-1", "old");
     store.add("thread-1", "new");
 
-    expect(store.take("thread-1")?.token).toBe("old");
     expect(store.take("thread-1")?.token).toBe("new");
+    expect(store.take("thread-1")?.token).toBe("old");
     expect(store.take("thread-1")).toBeUndefined();
   });
 
@@ -67,7 +67,7 @@ describe("ReplyTokenStore", () => {
     expect(store.take("thread-1")?.token).toBe("t2");
   });
 
-  it("puts a restored token back in front with its own deadline", () => {
+  it("puts a restored token back with its own deadline", () => {
     const store = new ReplyTokenStore();
     store.add("thread-1", "a");
     store.add("thread-1", "b");
@@ -81,9 +81,36 @@ describe("ReplyTokenStore", () => {
 
     expect(store.take("thread-1")).toEqual({
       expiresAt: entry.expiresAt,
-      token: "a",
+      token: "b",
     });
+    expect(store.take("thread-1")?.token).toBe("a");
+  });
+
+  it("hands out a newer token before one restored with an earlier deadline", () => {
+    const store = new ReplyTokenStore();
+    store.add("thread-1", "a");
+    const entry = store.take("thread-1");
+    if (!entry) {
+      throw new Error("expected a token");
+    }
+
+    vi.advanceTimersByTime(1000);
+    store.add("thread-1", "b");
+    store.restore("thread-1", entry);
+
     expect(store.take("thread-1")?.token).toBe("b");
+    expect(store.take("thread-1")?.token).toBe("a");
+  });
+
+  it("keeps only the newest tokens past the per-thread cap", () => {
+    const store = new ReplyTokenStore(55_000, 500, 2);
+    store.add("thread-1", "t1");
+    store.add("thread-1", "t2");
+    store.add("thread-1", "t3");
+
+    expect(store.take("thread-1")?.token).toBe("t3");
+    expect(store.take("thread-1")?.token).toBe("t2");
+    expect(store.take("thread-1")).toBeUndefined();
   });
 
   it("drops a restored token whose deadline has passed", () => {

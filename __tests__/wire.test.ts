@@ -8,6 +8,7 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "@chat-adapter/shared";
+import { createMemoryState } from "@chat-adapter/state-memory";
 import { HTTPFetchError } from "@line/bot-sdk";
 import type { Message } from "chat";
 import {
@@ -22,6 +23,7 @@ import type { Mock } from "vite-plus/test";
 
 import type { LineAdapter } from "../src/adapter.js";
 import { createLineAdapter } from "../src/index.js";
+import { isRecord } from "../src/lib/guards.js";
 import type { LineAdapterConfig, LineEvent } from "../src/types.js";
 
 const CHANNEL_ACCESS_TOKEN = "test-token";
@@ -152,6 +154,8 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     );
 
     processMessage = vi.fn();
+    const state = createMemoryState();
+    await state.connect();
     const logger = {
       debug: vi.fn(),
       error: vi.fn(),
@@ -165,6 +169,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     });
     await adapter.initialize({
       getLogger: () => logger,
+      getState: () => state,
       processAction: vi.fn(),
       processMessage,
     } as never);
@@ -447,6 +452,109 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       );
 
       await expect(adapter.getUser(USER_ID)).resolves.toBeNull();
+    });
+  });
+
+  describe("reply", () => {
+    const media = {
+      originalContentUrl: "https://example.com/original.jpg",
+      previewImageUrl: "https://example.com/preview.jpg",
+    };
+
+    // Runs the factory the Chat SDK would run, which stores the quote token.
+    const receiveQuotable = async (): Promise<Message<LineEvent>> => {
+      await adapter.handleWebhook(
+        signedWebhook({
+          id: "msg-1",
+          quoteToken: "qt-1",
+          text: "hi",
+          type: "text",
+        })
+      );
+      return receivedMessage();
+    };
+
+    const repliedMessages = async (): Promise<unknown> => {
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        body: { replyToken: REPLY_TOKEN },
+        method: "POST",
+        url: "https://api.line.me/v2/bot/message/reply",
+      });
+      const body = requests[0]?.body;
+      return isRecord(body) ? body.messages : undefined;
+    };
+
+    it.each([
+      ["text", "Got it", { text: "Got it", type: "text" }],
+      [
+        "textV2",
+        {
+          emojis: [
+            { emojiId: "001", index: 7, productId: "5ac1bfd5040ab15980c9b435" },
+          ],
+          text: "Got it $",
+        },
+        { text: "Got it {emoji0}", type: "textV2" },
+      ],
+      [
+        "sticker",
+        { sticker: { packageId: "446", stickerId: "1988" } },
+        { packageId: "446", stickerId: "1988", type: "sticker" },
+      ],
+    ])(
+      "sends the quote token on message type %s",
+      async (_type, postable, sent) => {
+        const message = await receiveQuotable();
+        fetchMock.mockResolvedValueOnce(sentMessagesResponse("replied-1"));
+
+        await adapter.reply(THREAD_ID, message.id, postable as never);
+
+        expect(await repliedMessages()).toEqual([
+          expect.objectContaining({ ...sent, quoteToken: "qt-1" }),
+        ]);
+      }
+    );
+
+    it.each([
+      ["flex", { card: { children: [], title: "Card", type: "card" } }],
+      ["image", { image: media }],
+      [
+        "video",
+        {
+          video: { ...media, originalContentUrl: "https://example.com/v.mp4" },
+        },
+      ],
+      [
+        "audio",
+        {
+          audio: {
+            duration: 12_000,
+            originalContentUrl: "https://example.com/a.m4a",
+          },
+        },
+      ],
+      [
+        "location",
+        {
+          location: {
+            address: "Bangkok",
+            latitude: 13.7,
+            longitude: 100.5,
+            title: "Office",
+          },
+        },
+      ],
+    ])("omits the quote token on message type %s", async (type, postable) => {
+      const message = await receiveQuotable();
+      fetchMock.mockResolvedValueOnce(sentMessagesResponse("replied-1"));
+
+      await adapter.reply(THREAD_ID, message.id, postable as never);
+
+      const [sent] = (await repliedMessages()) as Record<string, unknown>[];
+      expect(sent).toMatchObject({ type });
+      expect(sent).not.toHaveProperty("quoteToken");
     });
   });
 

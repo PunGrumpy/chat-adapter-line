@@ -64,6 +64,7 @@ const mocks = vi.hoisted(() => {
     getGroupSummary: vi.fn(),
     getMessageContentWithHttpInfo: vi.fn(),
     getProfile: vi.fn(),
+    markMessagesAsReadByToken: vi.fn(),
     multicastWithHttpInfo: vi.fn(),
     pushMessage: vi.fn(),
     replyMessage: vi.fn(),
@@ -78,6 +79,7 @@ vi.mock("@line/bot-sdk", () => {
     getGroupSummary = mocks.getGroupSummary;
     getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
     getProfile = mocks.getProfile;
+    markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     multicastWithHttpInfo = mocks.multicastWithHttpInfo;
     pushMessage = mocks.pushMessage;
     replyMessage = mocks.replyMessage;
@@ -3436,6 +3438,96 @@ describe("LineAdapter", () => {
     });
   });
 
+  describe("markAsRead", () => {
+    const DM_THREAD = "line:bot-123:user:u-123";
+
+    const withReadToken = (markAsReadToken?: string): LineMessage =>
+      adapter.parseMessage(
+        makeEvent({
+          message: {
+            id: "msg-1",
+            markAsReadToken,
+            text: "hello",
+            type: "text",
+          },
+        })
+      );
+
+    beforeEach(async () => {
+      await adapter.initialize({
+        getLogger: vi.fn(() => ({
+          debug: vi.fn(),
+          error: vi.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+        })),
+      } as never);
+      mocks.markMessagesAsReadByToken.mockResolvedValue({});
+    });
+
+    it("sends the message's read token to LINE", async () => {
+      const message = withReadToken("read-1");
+
+      await adapter.markAsRead(DM_THREAD, message.id, message);
+
+      expect(mocks.markMessagesAsReadByToken).toHaveBeenCalledExactlyOnceWith({
+        markAsReadToken: "read-1",
+      });
+    });
+
+    it("reads the token from a plain copy of the message, as a queue returns it", async () => {
+      const queued = structuredClone(withReadToken("read-1"));
+
+      await adapter.markAsRead(DM_THREAD, queued.id, queued);
+
+      expect(mocks.markMessagesAsReadByToken).toHaveBeenCalledExactlyOnceWith({
+        markAsReadToken: "read-1",
+      });
+    });
+
+    it("rejects a bare message ID without calling LINE", async () => {
+      const rejection: unknown = await adapter
+        .markAsRead(DM_THREAD, "msg-9")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ValidationError);
+      expect((rejection as ValidationError).message).toContain("msg-9");
+      expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+    });
+
+    it("rejects a message LINE sent without a read token", async () => {
+      const message = withReadToken();
+
+      await expect(
+        adapter.markAsRead(DM_THREAD, message.id, message)
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+    });
+
+    it("rejects a postback, which carries no read token", async () => {
+      const postback = {
+        id: "evt-pb-1",
+        raw: makePostbackEvent(),
+      } as unknown as LineMessage;
+
+      await expect(
+        adapter.markAsRead(DM_THREAD, postback.id, postback)
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+    });
+
+    it("turns a 429 from LINE into AdapterRateLimitError", async () => {
+      mocks.markMessagesAsReadByToken.mockRejectedValueOnce(
+        new mocks.HTTPFetchError("429 - Too Many Requests", 429, "{}")
+      );
+      const message = withReadToken("read-1");
+
+      await expect(
+        adapter.markAsRead(DM_THREAD, message.id, message)
+      ).rejects.toBeInstanceOf(AdapterRateLimitError);
+    });
+  });
+
   describe("getLineClient / getClient", () => {
     it("returns the underlying LINE client", () => {
       const client = adapter.getLineClient();
@@ -4567,6 +4659,36 @@ describe("LineAdapter", () => {
 
       expect(message.mentions).toEqual([]);
       expect(message.quoteToken).toBe("qt-img");
+    });
+
+    it("carries LINE's read token", () => {
+      const message = adapter.parseMessage(
+        makeEvent({
+          message: {
+            id: "msg-1",
+            markAsReadToken: "read-1",
+            text: "hello",
+            type: "text",
+          },
+        })
+      );
+
+      expect(message.markAsReadToken).toBe("read-1");
+    });
+
+    it("leaves markAsReadToken unset when LINE sends an empty one", () => {
+      const message = adapter.parseMessage(
+        makeEvent({
+          message: {
+            id: "msg-1",
+            markAsReadToken: "",
+            text: "hello",
+            type: "text",
+          },
+        })
+      );
+
+      expect(message.markAsReadToken).toBeUndefined();
     });
 
     it("leaves quoteToken unset when LINE sends none", () => {

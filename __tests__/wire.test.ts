@@ -22,7 +22,7 @@ import type { Mock } from "vite-plus/test";
 
 import type { LineAdapter } from "../src/adapter.js";
 import { createLineAdapter } from "../src/index.js";
-import type { LineAdapterConfig } from "../src/types.js";
+import type { LineAdapterConfig, LineEvent } from "../src/types.js";
 
 const CHANNEL_ACCESS_TOKEN = "test-token";
 const CHANNEL_SECRET = "test-secret";
@@ -132,9 +132,9 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     return sends;
   };
 
-  const receivedMessage = (): Promise<Message> => {
+  const receivedMessage = (): Promise<Message<LineEvent>> => {
     const [call] = processMessage.mock.calls;
-    const factory = call?.[2] as () => Promise<Message>;
+    const factory = call?.[2] as () => Promise<Message<LineEvent>>;
     return factory();
   };
 
@@ -406,6 +406,53 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       messageCount: 1,
       recipientCount: 2,
       requestId: "req-2",
+    });
+  });
+
+  describe("markAsRead", () => {
+    beforeEach(async () => {
+      await adapter.handleWebhook(
+        signedWebhook({
+          id: "msg-1",
+          markAsReadToken: "read-1",
+          text: "hi",
+          type: "text",
+        })
+      );
+    });
+
+    it("posts the message's read token to LINE's mark-as-read endpoint", async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({}));
+      const message = await receivedMessage();
+
+      await adapter.markAsRead(THREAD_ID, message.id, message);
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        body: { markAsReadToken: "read-1" },
+        method: "POST",
+        url: "https://api.line.me/v2/bot/chat/markAsRead",
+      });
+      expect(requests[0]?.headers.get("authorization")).toBe(
+        `Bearer ${CHANNEL_ACCESS_TOKEN}`
+      );
+    });
+
+    it("keeps LINE's reason when it rejects the read token", async () => {
+      const reason =
+        "Invalid markAsReadToken. Tokens must be used by the bot that received them via Webhook.";
+      fetchMock.mockResolvedValueOnce(jsonResponse({ message: reason }, 400));
+      const message = await receivedMessage();
+
+      const rejection: unknown = await adapter
+        .markAsRead(THREAD_ID, message.id, message)
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(ValidationError);
+      expect(
+        (rejection as ValidationError).message.endsWith(`: ${reason}`)
+      ).toBe(true);
     });
   });
 

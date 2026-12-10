@@ -3,8 +3,10 @@ import crypto from "node:crypto";
 import { once } from "node:events";
 import { Readable } from "node:stream";
 
+import { ValidationError } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { Chat } from "chat";
+import type { Thread } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createLineAdapter } from "../src/index.js";
@@ -41,6 +43,7 @@ const mocks = vi.hoisted(() => {
     HTTPFetchError,
     getBotInfo: vi.fn(),
     getMessageContentWithHttpInfo: vi.fn(),
+    markMessagesAsReadByToken: vi.fn(),
     pushMessage: vi.fn(),
     replyMessage: vi.fn(),
     showLoadingAnimation: vi.fn(),
@@ -51,6 +54,7 @@ vi.mock("@line/bot-sdk", () => {
   class MockLineBotClient {
     getBotInfo = mocks.getBotInfo;
     getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
+    markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     pushMessage = mocks.pushMessage;
     replyMessage = mocks.replyMessage;
     showLoadingAnimation = mocks.showLoadingAnimation;
@@ -86,6 +90,7 @@ const FIRST_CHAT_VERSION_WITH_HISTORY = { major: 4, minor: 20 };
 const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
 const FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES = { major: 4, minor: 37 };
+const FIRST_CHAT_VERSION_WITH_READ_RECEIPTS = { major: 4, minor: 38 };
 
 const chatKeepsThreadHistory = (): boolean =>
   installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_HISTORY);
@@ -99,12 +104,19 @@ const nextEventNumber = (): number => {
 
 const makeGroupTextEvent = (
   text: string,
-  mention?: LineMessageEvent["message"]["mention"]
+  mention?: LineMessageEvent["message"]["mention"],
+  markAsReadToken?: string
 ): LineMessageEvent => {
   const number = nextEventNumber();
   return {
     deliveryContext: { isRedelivery: false },
-    message: { id: `msg-${number}`, mention, text, type: "text" },
+    message: {
+      id: `msg-${number}`,
+      markAsReadToken,
+      mention,
+      text,
+      type: "text",
+    },
     mode: "active",
     replyToken: `reply-token-${number}`,
     source: { groupId: GROUP_ID, type: "group", userId: SENDER_ID },
@@ -252,6 +264,22 @@ const onMessageDeleted = (
 ): void => {
   const chat: ChatWithDeletes = bot;
   chat.onMessageDeleted?.(handler);
+};
+
+/**
+ * `chat` 4.17.0 has no `Thread.markAsRead`, so the method is declared here and
+ * joined to whichever `Thread` the installed `chat` exports.
+ */
+type ThreadWithReadReceipts = Thread & {
+  markAsRead?: (messageId?: string) => Promise<void>;
+};
+
+const markAsRead = async (
+  thread: Thread,
+  messageId?: string
+): Promise<void> => {
+  const readable: ThreadWithReadReceipts = thread;
+  await readable.markAsRead?.(messageId);
 };
 
 const sign = (body: string, secret: string): string =>
@@ -700,6 +728,53 @@ describe("LINE adapter inside a real Chat", () => {
         "join:standby:false",
       ]);
     });
+  });
+
+  describe("markAsRead", () => {
+    const readReceiptsRun = installedChatIsAtLeast(
+      FIRST_CHAT_VERSION_WITH_READ_RECEIPTS
+    );
+
+    beforeEach(() => {
+      mocks.markMessagesAsReadByToken.mockReset().mockResolvedValue({});
+    });
+
+    it.runIf(readReceiptsRun)(
+      "marks the message the handler runs for with its LINE read token",
+      async () => {
+        bot.onNewMention(async (thread) => {
+          await markAsRead(thread);
+        });
+
+        await postWebhook([
+          makeGroupTextEvent(`${BOT_MENTION} hello`, botMention, "read-1"),
+        ]);
+
+        expect(mocks.markMessagesAsReadByToken).toHaveBeenCalledExactlyOnceWith(
+          { markAsReadToken: "read-1" }
+        );
+      }
+    );
+
+    it.runIf(readReceiptsRun)(
+      "rejects a bare message ID without calling LINE",
+      async () => {
+        const rejections: unknown[] = [];
+        bot.onNewMention(async (thread, message) => {
+          await markAsRead(thread, message.id).catch((error: unknown) => {
+            rejections.push(error);
+          });
+        });
+
+        await postWebhook([
+          makeGroupTextEvent(`${BOT_MENTION} hello`, botMention, "read-1"),
+        ]);
+
+        expect(rejections).toHaveLength(1);
+        expect(rejections[0]).toBeInstanceOf(ValidationError);
+        expect(mocks.markMessagesAsReadByToken).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe("onMessageDeleted", () => {

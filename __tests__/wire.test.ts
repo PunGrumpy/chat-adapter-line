@@ -1,0 +1,358 @@
+import crypto from "node:crypto";
+
+import { AdapterError, AdapterRateLimitError } from "@chat-adapter/shared";
+import { HTTPFetchError } from "@line/bot-sdk";
+import type { Message } from "chat";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+import type { Mock } from "vite-plus/test";
+
+import type { LineAdapter } from "../src/adapter.js";
+import { createLineAdapter } from "../src/index.js";
+
+const CHANNEL_ACCESS_TOKEN = "test-token";
+const CHANNEL_SECRET = "test-secret";
+const BOT_USER_ID = "Ubot";
+const USER_ID = "U1";
+const THREAD_ID = `line:${BOT_USER_ID}:user:${USER_ID}`;
+const REPLY_TOKEN = "nHuyWiB7yP5Zw52FIkcQobQuGDXCTA";
+const RETRY_KEY = "123e4567-e89b-12d3-a456-426614174000";
+const RECIPIENTS = [`U${"a".repeat(32)}`, `U${"b".repeat(32)}`];
+
+interface RecordedRequest {
+  body: unknown;
+  headers: Headers;
+  method: string;
+  url: string;
+}
+
+const jsonResponse = (
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {}
+): Response => Response.json(body, { headers, status });
+
+const sentMessagesResponse = (id: string): Response =>
+  jsonResponse({ sentMessages: [{ id, quoteToken: `quote-${id}` }] });
+
+const signedWebhook = (message: Record<string, unknown>): Request => {
+  const body = JSON.stringify({
+    destination: BOT_USER_ID,
+    events: [
+      {
+        deliveryContext: { isRedelivery: false },
+        message,
+        mode: "active",
+        replyToken: REPLY_TOKEN,
+        source: { type: "user", userId: USER_ID },
+        timestamp: 1_700_000_000_000,
+        type: "message",
+        webhookEventId: "evt-1",
+      },
+    ],
+  });
+  const signature = crypto
+    .createHmac("SHA256", CHANNEL_SECRET)
+    .update(body)
+    .digest("base64");
+  return new Request("https://example.com/webhook", {
+    body,
+    headers: { "x-line-signature": signature },
+    method: "POST",
+  });
+};
+
+describe("LINE adapter over the real @line/bot-sdk client", () => {
+  let fetchMock: Mock<typeof fetch>;
+  let adapter: LineAdapter;
+  let processMessage: Mock;
+
+  // The SDK calls fetch(url, init) today, but reading each call back through
+  // `new Request` keeps these tests valid if it switches to fetch(request).
+  const recordedRequests = (): Promise<RecordedRequest[]> =>
+    Promise.all(
+      fetchMock.mock.calls.map(async ([input, init]) => {
+        const request = new Request(input, init);
+        const text = await request.text();
+        const body: unknown = text ? JSON.parse(text) : undefined;
+        return {
+          body,
+          headers: request.headers,
+          method: request.method,
+          url: request.url,
+        };
+      })
+    );
+
+  const sendRequests = async (): Promise<RecordedRequest[]> => {
+    const [, ...sends] = await recordedRequests();
+    return sends;
+  };
+
+  const receivedMessage = (): Promise<Message> => {
+    const [call] = processMessage.mock.calls;
+    const factory = call?.[2] as () => Promise<Message>;
+    return factory();
+  };
+
+  beforeEach(async () => {
+    fetchMock = vi.fn<typeof fetch>((input) =>
+      Promise.reject(
+        new Error(
+          `Unexpected fetch ${input instanceof Request ? input.url : String(input)}`
+        )
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        basicId: "@bot",
+        chatMode: "bot",
+        displayName: "Bot",
+        markAsReadMode: "manual",
+        userId: BOT_USER_ID,
+      })
+    );
+
+    processMessage = vi.fn();
+    const logger = {
+      debug: vi.fn(),
+      error: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+    };
+    adapter = createLineAdapter({
+      channelAccessToken: CHANNEL_ACCESS_TOKEN,
+      channelSecret: CHANNEL_SECRET,
+    });
+    await adapter.initialize({
+      getLogger: () => logger,
+      processAction: vi.fn(),
+      processMessage,
+    } as never);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("fetches bot info with the channel access token", async () => {
+    const [botInfo] = await recordedRequests();
+
+    expect(botInfo).toMatchObject({
+      method: "GET",
+      url: "https://api.line.me/v2/bot/info",
+    });
+    expect(botInfo?.headers.get("authorization")).toBe(
+      `Bearer ${CHANNEL_ACCESS_TOKEN}`
+    );
+    expect(adapter.botUserId).toBe(BOT_USER_ID);
+  });
+
+  it("pushes a message when no reply token is stored", async () => {
+    fetchMock.mockResolvedValueOnce(sentMessagesResponse("pushed-1"));
+
+    const result = await adapter.postMessage(THREAD_ID, "Hello");
+
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      body: { messages: [{ text: "Hello", type: "text" }], to: USER_ID },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/message/push",
+    });
+    expect(requests[0]?.headers.get("authorization")).toBe(
+      `Bearer ${CHANNEL_ACCESS_TOKEN}`
+    );
+    expect(requests[0]?.headers.get("content-type")).toMatch(
+      /^application\/json/
+    );
+    expect(result.id).toBe("pushed-1");
+  });
+
+  it("replies with the reply token from a signed webhook", async () => {
+    const webhook = await adapter.handleWebhook(
+      signedWebhook({
+        id: "msg-1",
+        quoteToken: "qt-1",
+        text: "hi",
+        type: "text",
+      })
+    );
+    expect(webhook.status).toBe(200);
+    fetchMock.mockResolvedValueOnce(sentMessagesResponse("replied-1"));
+
+    const result = await adapter.postMessage(THREAD_ID, "Hello");
+
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      body: {
+        messages: [{ text: "Hello", type: "text" }],
+        replyToken: REPLY_TOKEN,
+      },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/message/reply",
+    });
+    expect(result.id).toBe("replied-1");
+  });
+
+  it("falls back to push when LINE rejects the reply token", async () => {
+    await adapter.handleWebhook(
+      signedWebhook({
+        id: "msg-1",
+        quoteToken: "qt-1",
+        text: "hi",
+        type: "text",
+      })
+    );
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ message: "Invalid reply token" }, 400)
+      )
+      .mockResolvedValueOnce(sentMessagesResponse("pushed-2"));
+
+    const result = await adapter.postMessage(THREAD_ID, "Hello");
+
+    const requests = await sendRequests();
+    expect(requests.map(({ url }) => url)).toEqual([
+      "https://api.line.me/v2/bot/message/reply",
+      "https://api.line.me/v2/bot/message/push",
+    ]);
+    expect(requests[0]?.body).toMatchObject({ replyToken: REPLY_TOKEN });
+    expect(requests[1]?.body).toEqual({
+      messages: [{ text: "Hello", type: "text" }],
+      to: USER_ID,
+    });
+    expect(result.id).toBe("pushed-2");
+  });
+
+  it("keeps LINE's reason when a push hits the monthly limit", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ message: "You have reached your monthly limit." }, 429)
+    );
+
+    const rejection: unknown = await adapter
+      .postMessage(THREAD_ID, "Hello")
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(AdapterRateLimitError);
+    const rateLimit = rejection as AdapterRateLimitError;
+    expect(rateLimit.message).toMatch(/You have reached your monthly limit\.$/);
+    expect(rateLimit.retryAfter).toBeUndefined();
+    expect(rateLimit.cause).toBeInstanceOf(HTTPFetchError);
+    expect((rateLimit.cause as HTTPFetchError).status).toBe(429);
+  });
+
+  it("reads Retry-After from a 429 that carries one", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { message: "The API rate limit has been exceeded. Try again later." },
+        429,
+        { "Retry-After": "30" }
+      )
+    );
+
+    const rejection: unknown = await adapter
+      .postMessage(THREAD_ID, "Hello")
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(AdapterRateLimitError);
+    expect((rejection as AdapterRateLimitError).retryAfter).toBe(30);
+  });
+
+  it("broadcasts with the retry key and returns LINE's request ID", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({}, 200, { "x-line-request-id": "req-1" })
+    );
+
+    const result = await adapter.broadcastMessages("Hi", {
+      retryKey: RETRY_KEY,
+    });
+
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      body: { messages: [{ text: "Hi", type: "text" }] },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/message/broadcast",
+    });
+    expect(requests[0]?.headers.get("x-line-retry-key")).toBe(RETRY_KEY);
+    expect(result).toEqual({ messageCount: 1, requestId: "req-1" });
+  });
+
+  it("multicasts to its recipients with the retry key and returns the request ID", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({}, 200, { "x-line-request-id": "req-2" })
+    );
+
+    const result = await adapter.multicastMessages(RECIPIENTS, "Hi", {
+      retryKey: RETRY_KEY,
+    });
+
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      body: { messages: [{ text: "Hi", type: "text" }], to: RECIPIENTS },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/message/multicast",
+    });
+    expect(requests[0]?.headers.get("x-line-retry-key")).toBe(RETRY_KEY);
+    expect(result).toEqual({
+      messageCount: 1,
+      recipientCount: 2,
+      requestId: "req-2",
+    });
+  });
+
+  describe("inbound media", () => {
+    beforeEach(async () => {
+      await adapter.handleWebhook(
+        signedWebhook({
+          contentProvider: { type: "line" },
+          id: "img1",
+          type: "image",
+        })
+      );
+    });
+
+    it("downloads an image's bytes from the data API", async () => {
+      const bytes = Buffer.from([255, 216, 255, 224, 0, 16]);
+      fetchMock.mockResolvedValueOnce(
+        new Response(bytes, {
+          headers: { "content-type": "image/jpeg" },
+          status: 200,
+        })
+      );
+      const message = await receivedMessage();
+
+      const data = await message.attachments[0]?.fetchData?.();
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        method: "GET",
+        url: "https://api-data.line.me/v2/bot/message/img1/content",
+      });
+      expect(data).toStrictEqual(bytes);
+    });
+
+    it("reports CONTENT_NOT_READY while LINE still prepares the file", async () => {
+      fetchMock.mockResolvedValueOnce(new Response("", { status: 202 }));
+      const message = await receivedMessage();
+
+      const rejection: unknown = await message.attachments[0]
+        ?.fetchData?.()
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(AdapterError);
+      expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
+    });
+  });
+});

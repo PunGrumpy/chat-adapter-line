@@ -24,7 +24,11 @@ import type { Mock } from "vite-plus/test";
 
 import { LineAdapter, LineFormatConverter } from "../src/adapter.js";
 import { LineMessage } from "../src/message.js";
-import type { LineMessageEvent, LinePostbackEvent } from "../src/types.js";
+import type {
+  LineEventSource,
+  LineMessageEvent,
+  LinePostbackEvent,
+} from "../src/types.js";
 
 type StoredAttachment = Attachment & {
   fetchMetadata?: Record<string, string>;
@@ -181,6 +185,11 @@ const makeRequest = (body: string, signature?: string | null): Request =>
     method: "POST",
   });
 
+const signedRequest = (payload: unknown): Request => {
+  const body = JSON.stringify(payload);
+  return makeRequest(body, generateSignature(body, validConfig.channelSecret));
+};
+
 const helloWorldChunks = async function* helloWorldChunks() {
   yield "Hello ";
   yield "world";
@@ -277,15 +286,9 @@ const seedReplyToken = async (
   adapter: LineAdapter,
   overrides: Partial<LineMessageEvent> = {}
 ): Promise<void> => {
-  const payload = {
-    destination: "ch-123",
-    events: [makeEvent(overrides)],
-  };
-  const body = JSON.stringify(payload);
-  const sig = generateSignature(body, validConfig.channelSecret);
-  const request = makeRequest(body, sig);
-
-  await adapter.handleWebhook(request);
+  await adapter.handleWebhook(
+    signedRequest({ destination: "ch-123", events: [makeEvent(overrides)] })
+  );
 };
 
 describe("LineFormatConverter", () => {
@@ -469,12 +472,8 @@ describe("LineAdapter", () => {
       };
       await adapter.initialize(mockChat as never);
 
-      const body = JSON.stringify({
-        destination: "Ubot-dest",
-        events: [makeEvent()],
-      });
       await adapter.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret))
+        signedRequest({ destination: "Ubot-dest", events: [makeEvent()] })
       );
 
       const [, threadId, factory] = mockChat.processMessage.mock.calls[0] as [
@@ -695,28 +694,17 @@ describe("LineAdapter", () => {
     });
 
     it("returns 200 for empty events", async () => {
-      const body = JSON.stringify({
-        destination: "ch-123",
-        events: [],
-      });
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      const response = await adapter.handleWebhook(request);
+      const response = await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events: [] })
+      );
 
       expect(response.status).toBe(200);
     });
 
     it("processes valid message events", async () => {
-      const payload = {
-        destination: "ch-123",
-        events: [makeEvent()],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      const response = await adapter.handleWebhook(request);
+      const response = await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events: [makeEvent()] })
+      );
 
       expect(response.status).toBe(200);
       expect(mockChat.processMessage).toHaveBeenCalledOnce();
@@ -733,13 +721,9 @@ describe("LineAdapter", () => {
 
     it("passes the webhook options to processMessage", async () => {
       const options = { waitUntil: vi.fn() };
-      const body = JSON.stringify({
-        destination: "ch-123",
-        events: [makeEvent()],
-      });
 
       await adapter.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret)),
+        signedRequest({ destination: "ch-123", events: [makeEvent()] }),
         options
       );
 
@@ -748,13 +732,9 @@ describe("LineAdapter", () => {
 
     it("passes the webhook options to processAction", async () => {
       const options = { waitUntil: vi.fn() };
-      const body = JSON.stringify({
-        destination: "ch-123",
-        events: [makePostbackEvent()],
-      });
 
       await adapter.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret)),
+        signedRequest({ destination: "ch-123", events: [makePostbackEvent()] }),
         options
       );
 
@@ -762,15 +742,9 @@ describe("LineAdapter", () => {
     });
 
     it("dispatches postback events as actions", async () => {
-      const payload = {
-        destination: "ch-123",
-        events: [makePostbackEvent()],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      const response = await adapter.handleWebhook(request);
+      const response = await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events: [makePostbackEvent()] })
+      );
 
       expect(response.status).toBe(200);
       expect(mockChat.processAction).toHaveBeenCalledOnce();
@@ -790,13 +764,11 @@ describe("LineAdapter", () => {
     it.each(["garbage", "action=buy&itemid=123"])(
       "dispatches postback data %s without the adapter's encoding as the action ID",
       async (data) => {
-        const body = JSON.stringify({
-          destination: "ch-123",
-          events: [makePostbackEvent({ postback: { data } })],
-        });
-
         const response = await adapter.handleWebhook(
-          makeRequest(body, generateSignature(body, validConfig.channelSecret))
+          signedRequest({
+            destination: "ch-123",
+            events: [makePostbackEvent({ postback: { data } })],
+          })
         );
 
         expect(response.status).toBe(200);
@@ -814,15 +786,13 @@ describe("LineAdapter", () => {
     ])(
       "delivers a %s picker's choice as the value",
       async (_label, params, expected) => {
-        const body = JSON.stringify({
-          destination: "ch-123",
-          events: [
-            makePostbackEvent({ postback: { data: "id=pick", params } }),
-          ],
-        });
-
         await adapter.handleWebhook(
-          makeRequest(body, generateSignature(body, validConfig.channelSecret))
+          signedRequest({
+            destination: "ch-123",
+            events: [
+              makePostbackEvent({ postback: { data: "id=pick", params } }),
+            ],
+          })
         );
 
         const [[actionEvent]] = mockChat.processAction.mock.calls;
@@ -832,20 +802,18 @@ describe("LineAdapter", () => {
     );
 
     it("prefers a picker's choice over an encoded value", async () => {
-      const body = JSON.stringify({
-        destination: "ch-123",
-        events: [
-          makePostbackEvent({
-            postback: {
-              data: "id=pick&v=default",
-              params: { datetime: "2026-10-18T09:30" },
-            },
-          }),
-        ],
-      });
-
       await adapter.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret))
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makePostbackEvent({
+              postback: {
+                data: "id=pick&v=default",
+                params: { datetime: "2026-10-18T09:30" },
+              },
+            }),
+          ],
+        })
       );
 
       const [[actionEvent]] = mockChat.processAction.mock.calls;
@@ -853,17 +821,15 @@ describe("LineAdapter", () => {
     });
 
     it("delivers a picker's choice with unencoded data", async () => {
-      const body = JSON.stringify({
-        destination: "ch-123",
-        events: [
-          makePostbackEvent({
-            postback: { data: "pick-time", params: { time: "21:00" } },
-          }),
-        ],
-      });
-
       await adapter.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret))
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makePostbackEvent({
+              postback: { data: "pick-time", params: { time: "21:00" } },
+            }),
+          ],
+        })
       );
 
       const [[actionEvent]] = mockChat.processAction.mock.calls;
@@ -874,15 +840,12 @@ describe("LineAdapter", () => {
     });
 
     it("dispatches postback without value as action without value", async () => {
-      const payload = {
-        destination: "ch-123",
-        events: [makePostbackEvent({ postback: { data: "id=btn-2" } })],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      await adapter.handleWebhook(request);
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makePostbackEvent({ postback: { data: "id=btn-2" } })],
+        })
+      );
 
       const [[actionEvent]] = mockChat.processAction.mock.calls;
       expect(actionEvent.actionId).toBe("btn-2");
@@ -916,10 +879,8 @@ describe("LineAdapter", () => {
         },
       ],
     ])("skips %s it does not handle", async (_label, event) => {
-      const body = JSON.stringify({ destination: "ch-123", events: [event] });
-
       const response = await adapter.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret))
+        signedRequest({ destination: "ch-123", events: [event] })
       );
 
       expect(response.status).toBe(200);
@@ -928,37 +889,134 @@ describe("LineAdapter", () => {
     });
 
     it("skips standby mode events", async () => {
-      const payload = {
-        destination: "ch-123",
-        events: [makeEvent({ mode: "standby" })],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      const response = await adapter.handleWebhook(request);
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent({ mode: "standby" })],
+        })
+      );
 
       expect(response.status).toBe(200);
       expect(mockChat.processMessage).not.toHaveBeenCalled();
     });
 
     it("skips redelivery events", async () => {
-      const payload = {
-        destination: "ch-123",
-        events: [
-          makeEvent({
-            deliveryContext: { isRedelivery: true },
-          }),
-        ],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      const response = await adapter.handleWebhook(request);
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent({ deliveryContext: { isRedelivery: true } })],
+        })
+      );
 
       expect(response.status).toBe(200);
       expect(mockChat.processMessage).not.toHaveBeenCalled();
+    });
+
+    it("answers 200 and dispatches nothing when the payload has no events", async () => {
+      const response = await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123" })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
+      expect(mockChat.processAction).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, LineEventSource]>([
+      ["a user event with no user ID", { type: "user" }],
+      ["a group event with no group ID", { type: "group", userId: "u-123" }],
+    ])("skips %s", async (_label, source) => {
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent({ source })],
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
+    });
+
+    it("skips message and postback events once the adapter is disconnected", async () => {
+      await adapter.disconnect();
+
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent(), makePostbackEvent()],
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
+      expect(mockChat.processAction).not.toHaveBeenCalled();
+
+      mocks.pushMessage.mockResolvedValue({ sentMessages: [{ id: "p-1" }] });
+      await adapter.postMessage("line:bot-123:user:u-123", "hi");
+
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
+    });
+
+    it("dispatches the next event and answers 200 when dispatching one throws", async () => {
+      mockChat.processMessage.mockImplementationOnce(() => {
+        throw new Error("dispatch failed");
+      });
+
+      const response = await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makeEvent({ webhookEventId: "evt-1" }),
+            makeEvent({
+              replyToken: "reply-2",
+              source: { type: "user", userId: "u-456" },
+              webhookEventId: "evt-2",
+            }),
+          ],
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).toHaveBeenCalledTimes(2);
+      expect(mockChat.processMessage.mock.calls[1][1]).toBe(
+        "line:bot-123:user:u-456"
+      );
+      expect(
+        mockChat.getLogger.mock.results[0].value.error
+      ).toHaveBeenCalledOnce();
+    });
+
+    it('names a group sender who shares no profile "unknown"', async () => {
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makeEvent({ source: { groupId: "g-1", type: "group" } })],
+        })
+      );
+
+      const factory = mockChat.processMessage.mock
+        .calls[0][2] as () => Promise<LineMessage>;
+      expect(await factory()).toMatchObject({
+        author: { userId: "unknown", userName: "unknown" },
+        threadId: "line:bot-123:group:g-1",
+      });
+    });
+
+    it('names a group postback sender who shares no profile "unknown"', async () => {
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [
+            makePostbackEvent({ source: { groupId: "g-1", type: "group" } }),
+          ],
+        })
+      );
+
+      expect(mockChat.processAction.mock.calls[0][0]).toMatchObject({
+        threadId: "line:bot-123:group:g-1",
+        user: { userId: "unknown", userName: "unknown" },
+      });
     });
 
     it("uses destination as channelId when bot info not fetched", async () => {
@@ -976,15 +1034,9 @@ describe("LineAdapter", () => {
 
       await adapter2.initialize(mockChat2 as never);
 
-      const payload = {
-        destination: "ch-dest",
-        events: [makeEvent()],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      const response = await adapter2.handleWebhook(request);
+      const response = await adapter2.handleWebhook(
+        signedRequest({ destination: "ch-dest", events: [makeEvent()] })
+      );
 
       expect(response.status).toBe(200);
       expect(mockChat2.processMessage).toHaveBeenCalledOnce();
@@ -1006,20 +1058,19 @@ describe("LineAdapter", () => {
 
     const deliver = async (
       ...events: Record<string, unknown>[]
-    ): Promise<Response> => {
-      const body = JSON.stringify({ destination: "ch-123", events });
-      const sig = generateSignature(body, validConfig.channelSecret);
-      return await adapter.handleWebhook(makeRequest(body, sig));
-    };
+    ): Promise<Response> =>
+      await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events })
+      );
 
     const deliverWith = async (
       options: { waitUntil: (task: Promise<unknown>) => void },
       ...events: Record<string, unknown>[]
-    ): Promise<Response> => {
-      const body = JSON.stringify({ destination: "ch-123", events });
-      const sig = generateSignature(body, validConfig.channelSecret);
-      return await adapter.handleWebhook(makeRequest(body, sig), options);
-    };
+    ): Promise<Response> =>
+      await adapter.handleWebhook(
+        signedRequest({ destination: "ch-123", events }),
+        options
+      );
 
     beforeEach(async () => {
       mockChat = {
@@ -1249,12 +1300,11 @@ describe("LineAdapter", () => {
       const handler = vi.fn();
       standalone.onLifecycleEvent(handler);
 
-      const body = JSON.stringify({
-        destination: "ch-dest",
-        events: [makeLifecycleEvent({ type: "unfollow" })],
-      });
       const response = await standalone.handleWebhook(
-        makeRequest(body, generateSignature(body, validConfig.channelSecret))
+        signedRequest({
+          destination: "ch-dest",
+          events: [makeLifecycleEvent({ type: "unfollow" })],
+        })
       );
 
       expect(response.status).toBe(200);
@@ -2275,15 +2325,12 @@ describe("LineAdapter", () => {
     });
 
     it("seeds the reply token from postback events too", async () => {
-      const payload = {
-        destination: "ch-123",
-        events: [makePostbackEvent({ replyToken: "postback-reply-token" })],
-      };
-      const body = JSON.stringify(payload);
-      const sig = generateSignature(body, validConfig.channelSecret);
-      const request = makeRequest(body, sig);
-
-      await adapter.handleWebhook(request);
+      await adapter.handleWebhook(
+        signedRequest({
+          destination: "ch-123",
+          events: [makePostbackEvent({ replyToken: "postback-reply-token" })],
+        })
+      );
 
       await adapter.postMessage("line:bot-123:user:u-123", "Hello");
 

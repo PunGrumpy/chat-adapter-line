@@ -12,6 +12,12 @@ export interface LineAdapterConfig {
   channelSecret: string;
   userName?: string;
   logger?: Logger;
+  /**
+   * The most bytes `fetchData()` reads for one inbound image, video, audio,
+   * or file before it rejects with `CONTENT_TOO_LARGE`. Defaults to 200 MB,
+   * the largest content LINE documents.
+   */
+  maxMediaBytes?: number;
 }
 
 export interface LineThreadId {

@@ -1,5 +1,7 @@
 /* eslint-disable class-methods-use-this */
 import crypto from "node:crypto";
+import type { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
 
 import {
   AdapterError,
@@ -34,7 +36,7 @@ import { parseInboundEmojis } from "./lib/emojis.js";
 import { ExpiringMap } from "./lib/expiring-map.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
-import { isNonEmptyString, isRecord } from "./lib/guards.js";
+import { isNonEmptyString, isPositiveInteger, isRecord } from "./lib/guards.js";
 import { isLifecycleEvent, toLifecycleEvent } from "./lib/lifecycle-events.js";
 import { parseInboundLocation } from "./lib/locations.js";
 import { parseInboundMedia } from "./lib/media.js";
@@ -115,12 +117,30 @@ const verifySignature = (
 
 const CONTENT_PREPARING_STATUS = 202;
 
+const DEFAULT_MAX_MEDIA_BYTES = 200 * 1024 * 1024;
+
+const contentTooLarge = (kind: string, maxBytes: number): AdapterError =>
+  new AdapterError(
+    `This ${kind} is larger than maxMediaBytes (${maxBytes} bytes), so the download stopped.`,
+    "line",
+    "CONTENT_TOO_LARGE"
+  );
+
 const readableToBuffer = async (
-  readable: NodeJS.ReadableStream
+  readable: Readable,
+  maxBytes: number,
+  tooLarge: () => Error
 ): Promise<Buffer> => {
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of readable) {
-    chunks.push(chunk instanceof Buffer ? chunk : Buffer.from(chunk));
+    const buffer = chunk instanceof Buffer ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > maxBytes) {
+      readable.destroy();
+      throw tooLarge();
+    }
+    chunks.push(buffer);
   }
   return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 };
@@ -336,6 +356,19 @@ const requireCredential = (
   return value.trim();
 };
 
+const readMaxMediaBytes = (value: unknown): number => {
+  if (value === undefined) {
+    return DEFAULT_MAX_MEDIA_BYTES;
+  }
+  if (!isPositiveInteger(value)) {
+    throw new ValidationError(
+      "line",
+      "maxMediaBytes must be a positive whole number of bytes"
+    );
+  }
+  return value;
+};
+
 export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   readonly name = "line";
   readonly persistThreadHistory = true;
@@ -346,6 +379,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   private logger: Logger;
   private client: LineBotClient;
   private channelSecret: string;
+  private readonly maxMediaBytes: number;
   private channelId: string | null = null;
   private converter = new LineFormatConverter();
   private threadCache = new ExpiringMap<ThreadInfo>(
@@ -372,6 +406,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     this.client = LineBotClient.fromChannelAccessToken({ channelAccessToken });
     this.userName = config.userName ?? "line-bot";
     this.logger = config.logger ?? new ConsoleLogger();
+    this.maxMediaBytes = readMaxMediaBytes(config.maxMediaBytes);
   }
 
   async initialize(chat: ChatInstance): Promise<void> {
@@ -780,13 +815,29 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       { id: messageId, type: `${kind} content` }
     );
     if (httpResponse.status === CONTENT_PREPARING_STATUS) {
+      // The SDK holds the only reader of the HTTP body, so reading it to the
+      // end is the one way to hand the connection back; destroy() would not.
+      await finished(body.resume()).catch((error: unknown) => {
+        this.logger.debug("Could not drain a still-preparing LINE response", {
+          error,
+        });
+      });
       throw new AdapterError(
         `LINE is still preparing this ${kind}. Call fetchData() again later.`,
         "line",
         "CONTENT_NOT_READY"
       );
     }
-    return readableToBuffer(body);
+    const tooLarge = () => contentTooLarge(kind, this.maxMediaBytes);
+    // A missing header reads as 0 and a malformed one as NaN, so both leave
+    // the limit to the byte count below.
+    if (
+      Number(httpResponse.headers.get("content-length")) > this.maxMediaBytes
+    ) {
+      body.destroy();
+      throw tooLarge();
+    }
+    return readableToBuffer(body, this.maxMediaBytes, tooLarge);
   }
 
   async postMessage(

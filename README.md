@@ -663,9 +663,90 @@ The adapter forwards `retryKey` as `X-Line-Retry-Key`. Reuse the same key when y
 
 Before calling LINE, the adapter validates user IDs, the retry key, and the five-message limit, and throws instead of truncating. LINE's errors become the shared error classes listed under [Errors from LINE](#errors-from-line). The returned `requestId` is LINE's `X-Line-Request-Id`, which you can use to reconcile the submission.
 
-## License
+## API reference
 
-[MIT](./LICENSE)
+Every export, option, and adapter member, one line each, with a link to the section that explains it.
+
+### createLineAdapter options
+
+`createLineAdapter()` throws a `ValidationError` that names each missing credential. `new LineAdapter(config)` takes the same options but reads no environment variables.
+
+| Option               | Type     | Default                     | Notes                                                                                                                                                          |
+| -------------------- | -------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `channelAccessToken` | `string` | `LINE_CHANNEL_ACCESS_TOKEN` | Required.                                                                                                                                                      |
+| `channelSecret`      | `string` | `LINE_CHANNEL_SECRET`       | Required. The adapter checks every webhook's signature with it.                                                                                                |
+| `userName`           | `string` | `"line-bot"`                | The bot's name for the Chat SDK.                                                                                                                               |
+| `logger`             | `Logger` | `ConsoleLogger`             | Used until `Chat` initializes the adapter. From then on the adapter logs through `chat.getLogger("line")`.                                                     |
+| `maxMediaBytes`      | `number` | 200 MB                      | The most bytes `fetchData()` reads for one inbound file. Anything but a positive whole number throws a `ValidationError`. See [Inbound media](#inbound-media). |
+
+### LineAdapter methods
+
+These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on the adapter, such as `bot.getAdapter("line")`.
+
+| Method              | Purpose                                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onLifecycleEvent`  | Subscribes a handler to follow, unfollow, join, leave, member-joined, and member-left events, and returns a function that unsubscribes it. See [Lifecycle events](#lifecycle-events). |
+| `broadcastMessages` | Sends up to five postables to every follower. See [Broadcast and multicast](#broadcast-and-multicast).                                                                                |
+| `multicastMessages` | Sends up to five postables to up to 500 user IDs. See [Broadcast and multicast](#broadcast-and-multicast).                                                                            |
+| `getLineClient`     | Returns the `@line/bot-sdk` `LineBotClient` for calls the adapter does not wrap. Its errors skip the mapping in [Errors from LINE](#errors-from-line), and its calls are not logged.  |
+| `getClient`         | Deprecated. Use `getLineClient()`.                                                                                                                                                    |
+
+### Chat SDK adapter members
+
+`LineAdapter` implements these members of the Chat SDK's `Adapter` interface. The SDK calls them for you, and a member it calls only from a later `chat` release says so in its linked section.
+
+| Member                                                             | On LINE                                                                                                                                                                          |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                             | Always `"line"`.                                                                                                                                                                 |
+| `userName`                                                         | The `userName` option.                                                                                                                                                           |
+| `botUserId`                                                        | The bot's LINE user ID, unset until the adapter fetches it from LINE or reads it from the first webhook. See [Welcoming members](#welcoming-members-with-onmemberjoinedchannel). |
+| `persistThreadHistory` / `persistMessageHistory`                   | Both `true`, so the Chat SDK keeps history in your state adapter. See [What LINE cannot do](#what-line-cannot-do).                                                               |
+| `initialize`                                                       | Switches to the `Chat` logger and fetches the bot's user ID. A failed fetch is logged, never thrown.                                                                             |
+| `disconnect`                                                       | Drops the adapter's reference to `Chat`.                                                                                                                                         |
+| `handleWebhook`                                                    | Answers 401 for a bad signature, 400 for a body that is not JSON, and 200 otherwise. See [Connect the webhook](#connect-the-webhook).                                            |
+| `parseMessage`                                                     | Turns a LINE message event into a `LineMessage`. See [Bursts of messages](#bursts-of-messages).                                                                                  |
+| `postMessage`                                                      | Sends a postable through the Reply API when a token is fresh, else the Push API. See [Reply-token-first sending](#reply-token-first-sending).                                    |
+| `reply`                                                            | Backs `thread.reply()` and quotes the target where LINE allows it. See [Quoted replies](#quoted-replies).                                                                        |
+| `stream`                                                           | Collects a text stream and sends it as text messages. See [Streaming replies](#streaming-replies).                                                                               |
+| `startTyping`                                                      | Shows LINE's loading animation in a 1:1 chat. See [Typing indicator](#typing-indicator).                                                                                         |
+| `markAsRead`                                                       | Backs `thread.markAsRead()`. See [Read receipts](#read-receipts).                                                                                                                |
+| `openDM`                                                           | Returns the thread ID of the 1:1 chat with a LINE user. See [Messaging a user first](#messaging-a-user-first).                                                                   |
+| `getUser`                                                          | Returns a user's LINE profile, or `null` when LINE will not share it. See [Looking up a user](#looking-up-a-user).                                                               |
+| `fetchThread`                                                      | Returns thread info with the user's display name or the group's name, cached for five minutes.                                                                                   |
+| `fetchMessages`                                                    | Returns no messages, because LINE has no history API. See [What LINE cannot do](#what-line-cannot-do).                                                                           |
+| `editMessage` / `deleteMessage` / `addReaction` / `removeReaction` | Reject with `NotImplementedError`. See [What LINE cannot do](#what-line-cannot-do).                                                                                              |
+| `rehydrateAttachment`                                              | Gives a queued message's media attachment its `fetchData()` back. See [Bursts of messages](#bursts-of-messages).                                                                 |
+| `renderFormatted`                                                  | Renders a Chat SDK Markdown AST as the plain text LINE shows.                                                                                                                    |
+| `encodeThreadId` / `decodeThreadId`                                | Build a thread ID with the bot's channel ID, or parse one. `encodeThreadId` throws until the adapter knows that ID.                                                              |
+| `channelIdFromThreadId`                                            | Returns the thread ID, because each LINE chat is its own channel. See [Direct messages and mentions](#direct-messages-and-mentions).                                             |
+| `isDM`                                                             | Whether a thread is a 1:1 chat.                                                                                                                                                  |
+
+### Exports
+
+| Export                                              | Purpose                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createLineAdapter`                                 | Creates a `LineAdapter`, reading credentials from environment variables when you don't pass them. See [createLineAdapter options](#createlineadapter-options).                                                                                                                                                                  |
+| `LineAdapter`                                       | The adapter class, with the members listed above.                                                                                                                                                                                                                                                                               |
+| `LineMessage`                                       | An inbound message with the LINE fields `Message` has no slot for: [`mentions`](#direct-messages-and-mentions), [`emojis`](#native-emoji), [`quoteToken` and `quotedMessageId`](#quoted-replies), [`markAsReadToken`](#read-receipts), [`media`](#inbound-media), [`sticker`](#stickers), and [`location`](#location-messages). |
+| `LineFormatConverter`                               | Converts between LINE text and the Chat SDK's Markdown AST. Inbound text is taken literally, and outbound Markdown is flattened to plain text.                                                                                                                                                                                  |
+| `encodeThreadId` / `decodeThreadId`                 | Build or parse a thread ID of the form `line:<channelId>:<sourceType>:<sourceId>`. `decodeThreadId` throws a `ValidationError` for anything else.                                                                                                                                                                               |
+| `isDM`                                              | Whether a thread ID names a 1:1 chat. It returns `false` for a thread ID that does not parse.                                                                                                                                                                                                                                   |
+| `sourceIdFrom`                                      | Reads the user, group, or room ID from a webhook event's `source`, or `undefined` when LINE omits it.                                                                                                                                                                                                                           |
+| `toPlainText`                                       | Converts Markdown to the plain text LINE shows. See [Posting LINE-native messages](#posting-line-native-messages).                                                                                                                                                                                                              |
+| `linePostable`                                      | Types a LINE-native postable for `thread.post()` and changes nothing at runtime. See [Posting LINE-native messages](#posting-line-native-messages).                                                                                                                                                                             |
+| `toLineMessages`                                    | Converts one postable into the LINE message objects the adapter would send.                                                                                                                                                                                                                                                     |
+| `buildTextMessage`                                  | Builds a LINE text message, as `textV2` when it carries mentions or emoji. See [Sending mentions](#sending-mentions).                                                                                                                                                                                                           |
+| `buildFlexMessage`                                  | Builds a Flex Message from a Chat SDK card. See [Flex Messages](#flex-messages).                                                                                                                                                                                                                                                |
+| `buildNativeFlexMessage`                            | Wraps your own Flex payload in a Flex Message and checks only the envelope. See [Flex Messages](#flex-messages).                                                                                                                                                                                                                |
+| `serializePostbackData` / `deserializePostbackData` | Encode a button ID and value as postback data, or read them back. See [Buttons and postbacks](#buttons-and-postbacks).                                                                                                                                                                                                          |
+| `buildMediaMessage` / `buildAudioMessage`           | Build an image or video message, or an audio message. See [Images and videos](#images-and-videos) and [Audio messages](#audio-messages).                                                                                                                                                                                        |
+| `parseInboundMedia`                                 | Reads the metadata of an inbound image, video, audio, or file message. See [Inbound media](#inbound-media).                                                                                                                                                                                                                     |
+| `buildStickerMessage` / `parseInboundSticker`       | Build a sticker message, or read the sticker off an inbound one. See [Stickers](#stickers).                                                                                                                                                                                                                                     |
+| `buildLocationMessage` / `parseInboundLocation`     | Build a location message, or read the place off an inbound one. See [Location messages](#location-messages).                                                                                                                                                                                                                    |
+| `parseInboundEmojis`                                | Reads the native emoji off an inbound text message. See [Native emoji](#native-emoji).                                                                                                                                                                                                                                          |
+| `isLifecycleEvent` / `toLifecycleEvent`             | Recognize a lifecycle event in a raw webhook payload, and flatten it to the shape `onLifecycleEvent()` handlers receive. See [Lifecycle events](#lifecycle-events).                                                                                                                                                             |
+
+The package also exports the TypeScript types for its options, events, and postables, such as `LineAdapterConfig`, `LineMessageData`, `LineLifecycleEvent`, and `LinePostableMessage`. [`src/index.ts`](./src/index.ts) lists them all.
 
 ## Run benchmarks
 
@@ -686,3 +767,7 @@ Export JSON results:
 ```bash
 bun run benchmark:json
 ```
+
+## License
+
+[MIT](./LICENSE)

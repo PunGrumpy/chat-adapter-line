@@ -314,7 +314,7 @@ The Chat SDK's `emoji` helper (`emoji.thumbs_up`) is a different, Unicode-based 
 
 ### Flex Messages
 
-A Chat SDK `card` element renders as a single bubble, with every card element in it, from fields and tables to charts and link buttons. Post `{ card, fallbackText }` to choose the text LINE shows in the notification and the chat list. Without it, the adapter builds that text from the card's title and content. A `flex` postable covers the rest of the Flex schema, including carousels, URI and datetime-picker actions, colors, and custom layout. The adapter sends `contents` to LINE untouched:
+A Chat SDK `card` element renders as a single bubble, with every card element in it, from fields and tables to charts and link buttons. Post `{ card, fallbackText }` to choose the text LINE shows in the notification and the chat list. Without it, the adapter builds that text from the card's title and content. A `flex` postable covers the rest of the Flex schema, including carousels, URI and datetime-picker actions, colors, and custom layout. The adapter sends `contents` to LINE unchanged:
 
 ```typescript
 await thread.post(
@@ -356,7 +356,7 @@ await thread.post(
 
 `contents` takes a `bubble` or a `carousel`. `altText` is required and must not be blank. LINE caps it at 1500 characters and shows it in notifications and the chat list.
 
-The adapter checks the envelope only. LINE validates the component tree itself, and you know which schema level your payload targets.
+Before calling LINE, the adapter checks the envelope and LINE's container limits, for cards and `flex` postables alike. A bubble may hold at most 30 KB of JSON, a carousel 1 to 12 bubbles and at most 50 KB, and no bubble may nest more than 20 boxes. Sizes count UTF-8 bytes, so Thai or Japanese text reaches the limit in fewer characters. A payload over any limit throws a `ValidationError`. LINE validates the rest of the component tree itself, and you know which schema level your payload targets.
 
 Like cards, Flex Messages cannot carry a `quoteToken` or `mentions`. Both combinations throw a `ValidationError`. Delivery uses the same reply-first, push-fallback path as text, and `broadcastMessages()` and `multicastMessages()` accept `flex` postables too.
 
@@ -364,7 +364,7 @@ Like cards, Flex Messages cannot carry a `quoteToken` or `mentions`. Both combin
 
 LINE reports a tap on a postback action as a postback webhook, and the adapter hands it to `bot.onAction()`. A card button arrives with its `id` as `event.actionId` and its `value` as `event.value`.
 
-LINE has no dropdown, so a card's `select` or `radio_select` renders as one button per option, with the element's label directly above its buttons. The `initialOption` uses the primary button style. An option's `description`, the `placeholder`, and `optional` are not shown. A tap arrives at `bot.onAction()` with the element's `id` as `event.actionId` and the option's `value` as `event.value`. A select with many long options can push the card over LINE's 30 KB bubble limit, and LINE then rejects the message.
+LINE has no dropdown, so a card's `select` or `radio_select` renders as one button per option, with the element's label directly above its buttons. The `initialOption` uses the primary button style. An option's `description`, the `placeholder`, and `optional` are not shown. A tap arrives at `bot.onAction()` with the element's `id` as `event.actionId` and the option's `value` as `event.value`. A select with many long options can push the card over LINE's 30 KB bubble limit, and the adapter then throws a `ValidationError`.
 
 Any other postback data, from a `postback` action in a `flex` postable, a rich menu, or a quick reply, arrives unchanged as `event.actionId`. To make such an action arrive like a card button instead, build its `data` with `serializePostbackData(id, value)`. The adapter reads data in that `id=…&v=…` form as an ID and a value.
 
@@ -737,7 +737,7 @@ These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on t
 | `toLineMessages` | Converts one postable into the LINE message objects the adapter would send. |
 | `buildTextMessage` | Builds a LINE text message, as `textV2` when it carries mentions or emoji. See [Sending mentions](#sending-mentions). |
 | `buildFlexMessage` | Builds a Flex Message from a Chat SDK card. See [Flex Messages](#flex-messages). |
-| `buildNativeFlexMessage` | Wraps your own Flex payload in a Flex Message and checks only the envelope. See [Flex Messages](#flex-messages). |
+| `buildNativeFlexMessage` | Wraps your own Flex payload in a Flex Message and checks the envelope and container limits. See [Flex Messages](#flex-messages). |
 | `serializePostbackData` / `deserializePostbackData` | Encode a button ID and value as postback data, or read them back. See [Buttons and postbacks](#buttons-and-postbacks). |
 | `buildMediaMessage` / `buildAudioMessage` | Build an image or video message, or an audio message. See [Images and videos](#images-and-videos) and [Audio messages](#audio-messages). |
 | `parseInboundMedia` | Reads the metadata of an inbound image, video, audio, or file message. See [Inbound media](#inbound-media). |

@@ -13,6 +13,11 @@ const MAX_BUTTON_LABEL_GRAPHEMES = 40;
 const MAX_ACTION_DISPLAY_TEXT_GRAPHEMES = 300;
 const MAX_ALT_TEXT_LENGTH = 1500;
 const MAX_URI_LENGTH = 10_000;
+const MAX_BUBBLE_BYTES = 30 * 1024;
+const MAX_CAROUSEL_BYTES = 50 * 1024;
+const MAX_CAROUSEL_BUBBLES = 12;
+const MAX_BOX_NESTING_DEPTH = 20;
+const BUBBLE_BLOCK_KEYS = ["header", "hero", "body", "footer"] as const;
 const URI_ACTION_PROTOCOLS: ReadonlySet<string> = new Set([
   "http:",
   "https:",
@@ -494,6 +499,106 @@ const buildAltText = (card: CardElement, fallbackText?: string): string => {
   );
 };
 
+const serializeFlexJson = (value: unknown): string => {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    throw new ValidationError(
+      "line",
+      "flex.contents must be JSON-serializable"
+    );
+  }
+};
+
+const jsonByteLength = (value: unknown): number =>
+  Buffer.byteLength(serializeFlexJson(value), "utf-8");
+
+/** The deepest run of nested boxes, counting the outermost box as level 1. */
+const maxBoxDepth = (node: unknown, depth = 0): number => {
+  if (!isRecord(node)) {
+    return depth;
+  }
+  if (node.type === "bubble") {
+    return Math.max(
+      depth,
+      ...BUBBLE_BLOCK_KEYS.map((key) => maxBoxDepth(node[key], depth))
+    );
+  }
+  if (node.type !== "box") {
+    return depth;
+  }
+
+  const level = depth + 1;
+  if (!Array.isArray(node.contents)) {
+    return level;
+  }
+  return Math.max(
+    level,
+    ...node.contents.map((child: unknown) => maxBoxDepth(child, level))
+  );
+};
+
+const validateBubble = (bubble: object): void => {
+  if (jsonByteLength(bubble) > MAX_BUBBLE_BYTES) {
+    throw new ValidationError(
+      "line",
+      `A Flex bubble must be at most ${MAX_BUBBLE_BYTES / 1024} KB of JSON`
+    );
+  }
+
+  if (maxBoxDepth(bubble) > MAX_BOX_NESTING_DEPTH) {
+    throw new ValidationError(
+      "line",
+      `A Flex bubble must nest at most ${MAX_BOX_NESTING_DEPTH} boxes`
+    );
+  }
+};
+
+/**
+ * Checks the container limits LINE rejects a Flex Message for: bubble and
+ * carousel size, carousel bubble count, and box nesting depth.
+ */
+const validateFlexContainer = (contents: Record<string, unknown>): void => {
+  if (contents.type !== "carousel") {
+    validateBubble(contents);
+    return;
+  }
+
+  const bubbles = contents.contents;
+  if (
+    !Array.isArray(bubbles) ||
+    bubbles.length === 0 ||
+    bubbles.length > MAX_CAROUSEL_BUBBLES
+  ) {
+    throw new ValidationError(
+      "line",
+      `A Flex carousel must hold 1 to ${MAX_CAROUSEL_BUBBLES} bubbles`
+    );
+  }
+
+  const containers: Record<string, unknown>[] = [];
+  for (const item of bubbles) {
+    if (!isRecord(item) || item.type !== "bubble") {
+      throw new ValidationError(
+        "line",
+        'Every item in a Flex carousel must have type "bubble"'
+      );
+    }
+    containers.push(item);
+  }
+
+  if (jsonByteLength(contents) > MAX_CAROUSEL_BYTES) {
+    throw new ValidationError(
+      "line",
+      `A Flex carousel must be at most ${MAX_CAROUSEL_BYTES / 1024} KB of JSON`
+    );
+  }
+
+  for (const bubble of containers) {
+    validateBubble(bubble);
+  }
+};
+
 /**
  * Converts a Chat SDK CardElement into a LINE Flex Message payload.
  *
@@ -507,10 +612,10 @@ const buildAltText = (card: CardElement, fallbackText?: string): string => {
  * radio select becomes one postback button per option in the footer, with
  * its label directly above them and its `initialOption` in the primary
  * style. An option's description, the placeholder, and `optional` are not
- * shown. A select with many long options can push the bubble over LINE's
- * 30 KB limit, and LINE then rejects the message. A child this converter
- * has no layout for renders as the Chat SDK's fallback text when it has
- * one. An image or link URL LINE would reject throws `ValidationError`.
+ * shown. A child this converter has no layout for renders as the Chat SDK's
+ * fallback text when it has one. An image or link URL LINE would reject
+ * throws `ValidationError`, and so does a bubble over LINE's 30 KB JSON
+ * limit, which a select with many long options can reach.
  *
  * The notification text is `fallbackText` when it is not blank, otherwise the
  * title, subtitle, and each child's fallback text, cut at LINE's
@@ -554,6 +659,8 @@ export const buildFlexMessage = (
     };
   }
 
+  validateBubble(bubble);
+
   return {
     altText: buildAltText(card, fallbackText),
     contents: bubble,
@@ -564,7 +671,9 @@ export const buildFlexMessage = (
 /**
  * Wraps a caller-supplied Flex payload in a LINE Flex Message.
  *
- * This checks the envelope only. `contents` passes through untouched, because
+ * This checks the envelope and LINE's container limits: a bubble of at most
+ * 30 KB of JSON, a carousel of 1 to 12 bubbles and at most 50 KB, and at most
+ * 20 nested boxes. `contents` passes through untouched otherwise, because
  * LINE validates the component tree itself and the payload producer knows
  * which schema level it targets.
  */
@@ -600,6 +709,8 @@ export const buildNativeFlexMessage = (
       'flex.contents must be a Flex container with type "bubble" or "carousel"'
     );
   }
+
+  validateFlexContainer(contents);
 
   return {
     altText,

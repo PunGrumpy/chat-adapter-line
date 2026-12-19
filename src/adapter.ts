@@ -78,6 +78,7 @@ import type {
   LineMulticastOptions,
   LinePostableMessage,
   LinePostbackEvent,
+  LineRawMessage,
   LineThreadId,
   LineUnsendEvent,
 } from "./types.js";
@@ -126,9 +127,7 @@ type ChatWithDeletes = ChatInstance & {
 
 type RawMessageType = LineMessageEvent["message"]["type"];
 
-interface SendResult {
-  sentMessages?: { id: string; quoteToken?: string }[];
-}
+type SendResult = Partial<LineRawMessage>;
 
 const verifySignature = (
   body: string,
@@ -1318,18 +1317,21 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return {};
     }
 
-    const first = await this.sendMessages(
-      threadId,
-      sourceId,
-      messages.slice(0, MAX_MESSAGES_PER_REQUEST)
-    );
-    const rest = await this.sendInBatches(
-      threadId,
-      sourceId,
-      messages.slice(MAX_MESSAGES_PER_REQUEST)
-    );
+    let first: SendResult = {};
+    for (
+      let offset = 0;
+      offset < messages.length;
+      offset += MAX_MESSAGES_PER_REQUEST
+    ) {
+      const batch = messages.slice(offset, offset + MAX_MESSAGES_PER_REQUEST);
+      // oxlint-disable-next-line no-await-in-loop
+      const result = await this.sendMessages(threadId, sourceId, batch);
+      if (offset === 0) {
+        first = result;
+      }
+    }
 
-    return first ?? rest;
+    return first;
   }
 
   private pushMessages(
@@ -1531,12 +1533,21 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const { sourceType, sourceId } = this.decodeThreadId(threadId);
     const channelId = this.channelIdFromThreadId(threadId);
 
+    let cacheable = true;
     let result: ThreadInfo;
 
     if (sourceType === "user") {
-      result = await this.fetchUserThread(threadId, channelId, sourceId);
+      ({ cacheable, info: result } = await this.fetchUserThread(
+        threadId,
+        channelId,
+        sourceId
+      ));
     } else if (sourceType === "group") {
-      result = await this.fetchGroupThread(threadId, channelId, sourceId);
+      ({ cacheable, info: result } = await this.fetchGroupThread(
+        threadId,
+        channelId,
+        sourceId
+      ));
     } else {
       result = {
         channelId,
@@ -1547,7 +1558,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       };
     }
 
-    this.threadCache.set(threadId, result);
+    if (cacheable) {
+      this.threadCache.set(threadId, result);
+    }
 
     return result;
   }
@@ -1556,28 +1569,34 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     threadId: string,
     channelId: string,
     sourceId: string
-  ): Promise<ThreadInfo> {
+  ): Promise<{ cacheable: boolean; info: ThreadInfo }> {
     try {
       const profile = await this.callLine(() =>
         this.client.getProfile(sourceId)
       );
       return {
-        channelId,
-        channelName: undefined,
-        id: threadId,
-        isDM: true,
-        metadata: { displayName: profile.displayName },
+        cacheable: true,
+        info: {
+          channelId,
+          channelName: undefined,
+          id: threadId,
+          isDM: true,
+          metadata: { displayName: profile.displayName },
+        },
       };
     } catch (error) {
       if (error instanceof AdapterRateLimitError) {
         throw error;
       }
       return {
-        channelId,
-        channelName: undefined,
-        id: threadId,
-        isDM: true,
-        metadata: {},
+        cacheable: error instanceof ResourceNotFoundError,
+        info: {
+          channelId,
+          channelName: undefined,
+          id: threadId,
+          isDM: true,
+          metadata: {},
+        },
       };
     }
   }
@@ -1586,28 +1605,34 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     threadId: string,
     channelId: string,
     sourceId: string
-  ): Promise<ThreadInfo> {
+  ): Promise<{ cacheable: boolean; info: ThreadInfo }> {
     try {
       const summary = await this.callLine(() =>
         this.client.getGroupSummary(sourceId)
       );
       return {
-        channelId,
-        channelName: summary.groupName,
-        id: threadId,
-        isDM: false,
-        metadata: { groupName: summary.groupName },
+        cacheable: true,
+        info: {
+          channelId,
+          channelName: summary.groupName,
+          id: threadId,
+          isDM: false,
+          metadata: { groupName: summary.groupName },
+        },
       };
     } catch (error) {
       if (error instanceof AdapterRateLimitError) {
         throw error;
       }
       return {
-        channelId,
-        channelName: undefined,
-        id: threadId,
-        isDM: false,
-        metadata: {},
+        cacheable: error instanceof ResourceNotFoundError,
+        info: {
+          channelId,
+          channelName: undefined,
+          id: threadId,
+          isDM: false,
+          metadata: {},
+        },
       };
     }
   }

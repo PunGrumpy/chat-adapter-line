@@ -250,6 +250,34 @@ const gatedChunks = async function* gatedChunks(
   yield " world";
 };
 
+/** Waits on an event nobody dispatches: a chunk that never arrives. */
+const stallForever = async (): Promise<never> => {
+  await once(new EventTarget(), "chunk");
+  throw new Error("A stalled stream never yields another chunk");
+};
+
+/**
+ * A source that hands out `texts`, then stalls on a chunk that never comes,
+ * the way a hung model stream does.
+ */
+const createStalledChunks = (...texts: string[]) => {
+  const pending = [...texts];
+  const next = vi.fn<() => Promise<IteratorResult<string>>>(() => {
+    const text = pending.shift();
+    if (text === undefined) {
+      return stallForever();
+    }
+    return Promise.resolve({ done: false, value: text });
+  });
+  const close = vi.fn<() => Promise<IteratorResult<string>>>(() =>
+    Promise.resolve({ done: true, value: undefined })
+  );
+  const stream: AsyncIterable<string> = {
+    [Symbol.asyncIterator]: () => ({ next, return: close }),
+  };
+  return { close, next, stream };
+};
+
 const createSingleChunk = async function* createSingleChunk(
   text: string
 ): AsyncGenerator<string> {
@@ -3054,6 +3082,64 @@ describe(LineAdapter, () => {
         messages: [{ text: "Hello world", type: "text" }],
         to: "u-123",
       });
+    });
+
+    it("reads nothing and sends nothing when the signal is already aborted", async () => {
+      const { next, stream } = createStalledChunks("Hello");
+
+      const result = await adapter.stream("line:bot-123:user:u-123", stream, {
+        signal: AbortSignal.abort(),
+      });
+
+      expect(next).not.toHaveBeenCalled();
+      expect(mocks.showLoadingAnimation).not.toHaveBeenCalled();
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(result.id).toBe("");
+    });
+
+    it("stops reading a stalled stream on abort and sends the text it had", async () => {
+      mocks.showLoadingAnimation.mockResolvedValue({});
+      const { close, stream } = createStalledChunks("part 1");
+      const controller = new AbortController();
+
+      vi.useFakeTimers();
+      try {
+        const sent = adapter.stream("line:bot-123:user:u-123", stream, {
+          signal: controller.signal,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+
+        controller.abort();
+        const result = await sent;
+        expect(result.id).toBe("sent-1");
+        await vi.advanceTimersByTimeAsync(60_000);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(mocks.showLoadingAnimation).toHaveBeenCalledOnce();
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "part 1", type: "text" }],
+        to: "u-123",
+      });
+    });
+
+    it("sends nothing when the signal aborts before the first chunk", async () => {
+      const { close, stream } = createStalledChunks();
+      const controller = new AbortController();
+
+      const sent = adapter.stream("line:bot-123:group:g-123", stream, {
+        signal: controller.signal,
+      });
+      controller.abort();
+      const result = await sent;
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(mocks.pushMessage).not.toHaveBeenCalled();
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(result.id).toBe("");
     });
 
     it("sends nothing when a stream fails before producing any text", async () => {

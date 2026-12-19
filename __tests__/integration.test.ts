@@ -400,6 +400,12 @@ const streamOf = async function* streamOf(
   }
 };
 
+/** Waits on an event nobody dispatches: a chunk that never arrives. */
+const stallForever = async (): Promise<never> => {
+  await once(new EventTarget(), "chunk");
+  throw new Error("A stalled stream never yields another chunk");
+};
+
 const failingStreamOf = async function* failingStreamOf(
   error: Error,
   ...texts: string[]
@@ -655,6 +661,38 @@ describe("LINE adapter inside a real Chat", () => {
     expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
       messages: [{ text: "Hello world", type: "text" }],
       replyToken: event.replyToken,
+    });
+  });
+
+  it("stops a stalled stream when its signal aborts and sends what it had", async () => {
+    await bot.initialize();
+    const adapter = bot.getAdapter("line");
+    const threadId = await adapter.openDM(DM_USER_ID);
+    const controller = new AbortController();
+    const chunks = ["partial answer"];
+    const stalled: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          const value = chunks.shift();
+          return value === undefined
+            ? stallForever()
+            : Promise.resolve({ done: false, value });
+        },
+      }),
+    };
+
+    const sent = adapter.stream(threadId, stalled, {
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => {
+      expect(chunks).toHaveLength(0);
+    });
+    controller.abort();
+    await sent;
+
+    expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+      messages: [{ text: "partial answer", type: "text" }],
+      to: DM_USER_ID,
     });
   });
 

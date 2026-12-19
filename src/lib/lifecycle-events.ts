@@ -31,7 +31,7 @@ export const isLifecycleEvent = (
   typeof event.type === "string" &&
   LIFECYCLE_EVENT_TYPES.has(event.type) &&
   isSource(event.source) &&
-  typeof event.timestamp === "number" &&
+  Number.isFinite(event.timestamp) &&
   typeof event.webhookEventId === "string";
 
 const readMembers = (members: unknown): string[] | undefined => {
@@ -70,7 +70,7 @@ export const toLifecycleEvent = (
     webhookEventId: event.webhookEventId,
   };
 
-  if (typeof event.source.userId === "string") {
+  if (isNonEmptyString(event.source.userId)) {
     lifecycle.userId = event.source.userId;
   }
 

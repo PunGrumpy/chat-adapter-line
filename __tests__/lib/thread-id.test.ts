@@ -115,6 +115,7 @@ describe(decodeThreadId, () => {
     "ch-123:user:u-abc",
     "line:",
     "line:ch-123",
+    "line::user:u-abc",
     "line:ch-123:user",
     "line:ch-123:unknown:u-abc",
     "",

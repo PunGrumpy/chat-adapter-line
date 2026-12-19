@@ -42,6 +42,8 @@ describe(isLifecycleEvent, () => {
     ["a source with no type", { source: {} }],
     ["a source of an unknown type", { source: { type: "channel" } }],
     ["a missing timestamp", { timestamp: undefined }],
+    ["a non-finite timestamp", { timestamp: Number.NaN }],
+    ["an infinite timestamp", { timestamp: Number.POSITIVE_INFINITY }],
     ["a missing webhookEventId", { webhookEventId: undefined }],
   ])("rejects %s", (_label, overrides) => {
     expect(isLifecycleEvent(rawEvent(overrides as never))).toBeFalsy();
@@ -86,6 +88,16 @@ describe(toLifecycleEvent, () => {
 
     expect(event.replyToken).toBeUndefined();
     expect(event.type).toBe("unfollow");
+  });
+
+  it("drops an empty source.userId", () => {
+    const event = toLifecycleEvent(
+      rawEvent({ source: { type: "user", userId: "" } }),
+      threadId,
+      "u-123"
+    );
+
+    expect(event.userId).toBeUndefined();
   });
 
   it("preserves a redelivery flag", () => {

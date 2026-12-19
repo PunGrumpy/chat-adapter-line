@@ -26,6 +26,7 @@ describe(isUnsendEvent, () => {
     ["a missing unsend", { unsend: undefined }],
     ["an empty unsend.messageId", { unsend: { messageId: "" } }],
     ["a source that is not an object", { source: "group" }],
+    ["a non-finite timestamp", { timestamp: Number.NaN }],
     ["a message event", { type: "message" }],
   ])("rejects %s", (_label, overrides) => {
     expect(isUnsendEvent({ ...lineDocExample, ...overrides })).toBeFalsy();

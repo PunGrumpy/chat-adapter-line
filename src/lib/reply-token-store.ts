@@ -9,7 +9,7 @@ const REPLY_TOKEN_LIFETIME_MS = 60_000;
 const EXPIRY_MARGIN_MS = 5000;
 const TOKEN_TTL_MS = REPLY_TOKEN_LIFETIME_MS - EXPIRY_MARGIN_MS;
 
-const MAX_STORED_TOKENS = 500;
+const MAX_STORED_THREADS = 500;
 const MAX_TOKENS_PER_THREAD = 20;
 
 export interface ReplyToken {
@@ -25,7 +25,7 @@ export class ReplyTokenStore {
 
   constructor(
     ttlMs: number = TOKEN_TTL_MS,
-    maxEntries: number = MAX_STORED_TOKENS,
+    maxEntries: number = MAX_STORED_THREADS,
     maxPerThread: number = MAX_TOKENS_PER_THREAD
   ) {
     this.ttlMs = ttlMs;
@@ -81,11 +81,23 @@ export class ReplyTokenStore {
 
   private store(threadId: string, queue: ReplyToken[]): void {
     if (this.threads.size >= this.maxEntries && !this.threads.has(threadId)) {
+      this.pruneExpired(Date.now());
+    }
+    if (this.threads.size >= this.maxEntries && !this.threads.has(threadId)) {
       const oldest = this.threads.keys().next().value;
       if (oldest !== undefined) {
         this.threads.delete(oldest);
       }
     }
     this.threads.set(threadId, queue);
+  }
+
+  private pruneExpired(now: number): void {
+    for (const [key, queue] of this.threads) {
+      const newest = queue.at(-1);
+      if (!newest || newest.expiresAt <= now) {
+        this.threads.delete(key);
+      }
+    }
   }
 }

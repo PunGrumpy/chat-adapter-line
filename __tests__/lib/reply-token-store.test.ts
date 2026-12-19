@@ -158,6 +158,19 @@ describe(ReplyTokenStore, () => {
     expect(store.take("thread-1")).toBeUndefined();
   });
 
+  it("prunes an expired thread before evicting a live thread", () => {
+    const store = new ReplyTokenStore(55_000, 2);
+    store.add("expired-front", "old-token");
+    vi.advanceTimersByTime(30_000);
+    store.add("live-second", "live-token");
+    vi.advanceTimersByTime(25_500);
+    store.add("new-third", "new-token");
+
+    expect(store.take("expired-front")).toBeUndefined();
+    expect(store.take("live-second")?.token).toBe("live-token");
+    expect(store.take("new-third")?.token).toBe("new-token");
+  });
+
   it("returns the token before the TTL elapses", () => {
     const store = new ReplyTokenStore(55_000);
     store.add("thread-1", "token-1");

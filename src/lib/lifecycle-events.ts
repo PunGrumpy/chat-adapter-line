@@ -31,7 +31,7 @@ export const isLifecycleEvent = (
   typeof event.type === "string" &&
   LIFECYCLE_EVENT_TYPES.has(event.type) &&
   isSource(event.source) &&
-  typeof event.timestamp === "number" &&
+  Number.isFinite(event.timestamp) &&
   typeof event.webhookEventId === "string";
 
 const readMembers = (members: unknown): string[] | undefined => {
@@ -42,7 +42,7 @@ const readMembers = (members: unknown): string[] | undefined => {
   const userIds = members
     .filter(isRecord)
     .map((member) => member.userId)
-    .filter((userId): userId is string => typeof userId === "string");
+    .filter((userId): userId is string => isNonEmptyString(userId));
 
   return userIds.length > 0 ? userIds : undefined;
 };
@@ -70,7 +70,7 @@ export const toLifecycleEvent = (
     webhookEventId: event.webhookEventId,
   };
 
-  if (typeof event.source.userId === "string") {
+  if (isNonEmptyString(event.source.userId)) {
     lifecycle.userId = event.source.userId;
   }
 

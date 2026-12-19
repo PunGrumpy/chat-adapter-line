@@ -7,7 +7,7 @@ export const isUnsendEvent = (event: unknown): event is LineUnsendEvent =>
   isRecord(event) &&
   event.type === "unsend" &&
   isSource(event.source) &&
-  typeof event.timestamp === "number" &&
+  Number.isFinite(event.timestamp) &&
   typeof event.webhookEventId === "string" &&
   isRecord(event.unsend) &&
   isNonEmptyString(event.unsend.messageId);

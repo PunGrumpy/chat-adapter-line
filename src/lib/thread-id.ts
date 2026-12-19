@@ -46,7 +46,7 @@ export const decodeThreadId = (threadId: string): LineThreadId => {
   const rest = threadId.slice(LINE_THREAD_ID_PREFIX.length);
   const firstColon = rest.indexOf(":");
 
-  if (firstColon === -1) {
+  if (firstColon <= 0) {
     throw malformedThreadId(threadId);
   }
 

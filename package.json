@@ -63,7 +63,7 @@
     "oxlint": "^1.97.0",
     "typescript": "~7.1.2",
     "ultracite": "8.3.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
     "vite-plus": "1.11.0"
   },
   "peerDependencies": {
@@ -75,7 +75,7 @@
     }
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000"
   },
   "engines": {
     "node": ">=22"

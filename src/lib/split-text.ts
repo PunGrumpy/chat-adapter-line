@@ -1,4 +1,4 @@
-import { lastGraphemeBoundary } from "./graphemes.js";
+import { segmentGraphemes } from "./graphemes.js";
 
 const SEPARATORS = ["\n\n", "\n", " "] as const;
 
@@ -11,55 +11,75 @@ interface Break {
   nextStart: number;
 }
 
+interface SegmentCache {
+  getGraphemes: () => Intl.Segments;
+  getWords: () => Intl.Segments;
+}
+
 const startsSurrogatePair = (text: string, index: number): boolean =>
   (text.codePointAt(index) ?? 0) > MAX_SINGLE_UNIT_CODE_POINT;
 
-const lastWordBoundary = (text: string, limit: number): number => {
-  let boundary = 0;
-  for (const { index } of wordSegmenter.segment(text)) {
-    if (index > limit) {
-      break;
-    }
-    boundary = index;
-  }
-  return boundary;
-};
-
-const findBreak = (text: string, limit: number): Break => {
-  const minPartLength = limit / 2;
+const findBreak = (
+  text: string,
+  offset: number,
+  limit: number,
+  segments: SegmentCache
+): Break => {
+  const windowEnd = offset + limit;
+  const minEnd = offset + limit / 2;
 
   for (const separator of SEPARATORS) {
-    const index = text.lastIndexOf(separator, limit);
-    if (index >= minPartLength) {
+    const index = text.lastIndexOf(separator, windowEnd);
+    if (index >= minEnd) {
       return { end: index, nextStart: index + separator.length };
     }
   }
 
-  const wordEnd = lastWordBoundary(text, limit);
-  if (wordEnd >= minPartLength) {
+  const wordEnd = segments.getWords().containing(windowEnd)?.index ?? offset;
+  if (wordEnd >= minEnd) {
     return { end: wordEnd, nextStart: wordEnd };
   }
 
-  const graphemeEnd = lastGraphemeBoundary(text, limit);
-  if (graphemeEnd > 0) {
+  const graphemeEnd =
+    segments.getGraphemes().containing(windowEnd)?.index ?? offset;
+  if (graphemeEnd > offset) {
     return { end: graphemeEnd, nextStart: graphemeEnd };
   }
 
   const end =
-    limit > 1 && startsSurrogatePair(text, limit - 1) ? limit - 1 : limit;
+    limit > 1 && startsSurrogatePair(text, windowEnd - 1)
+      ? windowEnd - 1
+      : windowEnd;
   return { end, nextStart: end };
 };
 
 export const splitText = (text: string, limit: number): string[] => {
-  const parts: string[] = [];
-  let rest = text;
-
-  while (rest.length > limit) {
-    const { end, nextStart } = findBreak(rest, limit);
-    parts.push(rest.slice(0, end));
-    rest = rest.slice(nextStart);
+  if (text.length <= limit) {
+    return text.trim() === "" ? [] : [text];
   }
 
-  parts.push(rest);
+  const parts: string[] = [];
+  let offset = 0;
+  let wordSegments: Intl.Segments | undefined;
+  let graphemeSegments: Intl.Segments | undefined;
+
+  const segments: SegmentCache = {
+    getGraphemes: () => {
+      graphemeSegments ??= segmentGraphemes(text);
+      return graphemeSegments;
+    },
+    getWords: () => {
+      wordSegments ??= wordSegmenter.segment(text);
+      return wordSegments;
+    },
+  };
+
+  while (text.length - offset > limit) {
+    const { end, nextStart } = findBreak(text, offset, limit, segments);
+    parts.push(text.slice(offset, end));
+    offset = nextStart;
+  }
+
+  parts.push(text.slice(offset));
   return parts.filter((part) => part.trim() !== "");
 };

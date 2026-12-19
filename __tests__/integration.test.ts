@@ -1,7 +1,6 @@
 /* eslint-disable max-classes-per-file */
 import crypto from "node:crypto";
 import { once } from "node:events";
-import { Readable } from "node:stream";
 
 import { ValidationError } from "@chat-adapter/shared";
 import { createMemoryState } from "@chat-adapter/state-memory";
@@ -47,8 +46,6 @@ const mocks = vi.hoisted(() => {
   return {
     HTTPFetchError,
     getBotInfo: vi.fn<LineBotClient["getBotInfo"]>(),
-    getMessageContentWithHttpInfo:
-      vi.fn<LineBotClient["getMessageContentWithHttpInfo"]>(),
     markMessagesAsReadByToken:
       vi.fn<LineBotClient["markMessagesAsReadByToken"]>(),
     pushMessage: vi.fn<LineBotClient["pushMessage"]>(),
@@ -60,7 +57,6 @@ const mocks = vi.hoisted(() => {
 vi.mock(import("@line/bot-sdk"), () => {
   class MockLineBotClient {
     getBotInfo = mocks.getBotInfo;
-    getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
     markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     pushMessage = mocks.pushMessage;
     replyMessage = mocks.replyMessage;
@@ -380,7 +376,6 @@ describe("LINE adapter inside a real Chat", () => {
       markAsReadMode: "manual",
       userId: BOT_USER_ID,
     });
-    mocks.getMessageContentWithHttpInfo.mockReset();
     mocks.pushMessage
       .mockReset()
       .mockResolvedValue({ sentMessages: [{ id: "sent-1" }] });
@@ -1068,48 +1063,56 @@ describe("LINE adapter inside a real Chat", () => {
       "lets a handler download a photo that waited in the queue as JSON",
       async () => {
         bot = createQueueingBot();
-        mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-          body: Readable.from([Buffer.from("photo-bytes")]),
-          httpResponse: new Response(null, { status: 200 }),
-        });
-        const started = new EventTarget();
-        const release = new EventTarget();
-        const downloads: string[] = [];
-        const reparsedKinds: (string | undefined)[] = [];
-        bot.onNewMention(async (thread) => {
-          await thread.subscribe();
-          started.dispatchEvent(new Event("started"));
-          await once(release, "release");
-        });
-        bot.onSubscribedMessage(async (_thread, message) => {
-          const [attachment] = message.attachments;
-          const bytes = await attachment?.fetchData?.();
-          downloads.push(
-            bytes instanceof ArrayBuffer
-              ? Buffer.from(bytes).toString()
-              : (bytes?.toString() ?? "no fetchData")
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(
+            new Response(Buffer.from("photo-bytes"), { status: 200 })
           );
-          reparsedKinds.push(
-            bot.getAdapter("line").parseMessage(message.raw as LineMessageEvent)
-              .media?.kind
+        vi.stubGlobal("fetch", fetchMock);
+        try {
+          const started = new EventTarget();
+          const release = new EventTarget();
+          const downloads: string[] = [];
+          const reparsedKinds: (string | undefined)[] = [];
+          bot.onNewMention(async (thread) => {
+            await thread.subscribe();
+            started.dispatchEvent(new Event("started"));
+            await once(release, "release");
+          });
+          bot.onSubscribedMessage(async (_thread, message) => {
+            const [attachment] = message.attachments;
+            const bytes = await attachment?.fetchData?.();
+            downloads.push(
+              bytes instanceof ArrayBuffer
+                ? Buffer.from(bytes).toString()
+                : (bytes?.toString() ?? "no fetchData")
+            );
+            reparsedKinds.push(
+              bot
+                .getAdapter("line")
+                .parseMessage(message.raw as LineMessageEvent).media?.kind
+            );
+          });
+          const firstHandlerStarted = once(started, "started");
+
+          const first = postWebhook([
+            makeGroupTextEvent(`${BOT_MENTION} hello`, botMention),
+          ]);
+          await firstHandlerStarted;
+          const image = makeGroupImageEvent();
+          await postWebhook([image]);
+          release.dispatchEvent(new Event("release"));
+          await first;
+
+          expect(downloads).toStrictEqual(["photo-bytes"]);
+          expect(reparsedKinds).toStrictEqual(["image"]);
+          expect(fetchMock).toHaveBeenCalledWith(
+            `https://api-data.line.me/v2/bot/message/${image.message.id}/content`,
+            expect.anything()
           );
-        });
-        const firstHandlerStarted = once(started, "started");
-
-        const first = postWebhook([
-          makeGroupTextEvent(`${BOT_MENTION} hello`, botMention),
-        ]);
-        await firstHandlerStarted;
-        const image = makeGroupImageEvent();
-        await postWebhook([image]);
-        release.dispatchEvent(new Event("release"));
-        await first;
-
-        expect(downloads).toStrictEqual(["photo-bytes"]);
-        expect(reparsedKinds).toStrictEqual(["image"]);
-        expect(mocks.getMessageContentWithHttpInfo).toHaveBeenCalledWith(
-          image.message.id
-        );
+        } finally {
+          vi.unstubAllGlobals();
+        }
       }
     );
   });

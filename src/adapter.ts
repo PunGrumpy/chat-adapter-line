@@ -1,7 +1,5 @@
 /* eslint-disable class-methods-use-this */
 import crypto from "node:crypto";
-import type { Readable } from "node:stream";
-import { finished } from "node:stream/promises";
 
 import {
   AdapterError,
@@ -165,21 +163,68 @@ const contentTooLarge = (kind: string, maxBytes: number): AdapterError =>
     "CONTENT_TOO_LARGE"
   );
 
-const readableToBuffer = async (
-  readable: Readable,
+const LINE_DATA_API_BASE_URL = "https://api-data.line.me";
+
+const contentUrlFor = (messageId: string): string => {
+  if (!isNonEmptyString(messageId) || messageId === "." || messageId === "..") {
+    throw new ValidationError(
+      "line",
+      `Invalid LINE message ID for media download: ${String(messageId)}`
+    );
+  }
+  return `${LINE_DATA_API_BASE_URL}/v2/bot/message/${encodeURIComponent(messageId)}/content`;
+};
+
+const cancelStream = async (
+  stream: { cancel: () => Promise<void> } | null | undefined,
+  logger: Logger,
+  label: string
+): Promise<void> => {
+  if (!stream) {
+    return;
+  }
+  try {
+    await stream.cancel();
+  } catch (error) {
+    logger.debug(`Could not cancel ${label}`, { error });
+  }
+};
+
+const readResponseBody = async (
+  response: Response,
+  controller: AbortController,
   maxBytes: number,
-  tooLarge: () => Error
+  tooLarge: () => Error,
+  logger: Logger
 ): Promise<Buffer> => {
+  if (!response.body) {
+    return Buffer.alloc(0);
+  }
+  const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of readable) {
-    const buffer = chunk instanceof Buffer ? chunk : Buffer.from(chunk);
-    size += buffer.length;
-    if (size > maxBytes) {
-      readable.destroy();
+  let overflowed = false;
+  try {
+    while (true) {
+      // oxlint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      if (size > maxBytes) {
+        overflowed = true;
+        break;
+      }
+      chunks.push(Buffer.from(value));
+    }
+    if (overflowed) {
+      controller.abort();
+      await cancelStream(reader, logger, "an oversized LINE response");
       throw tooLarge();
     }
-    chunks.push(buffer);
+  } finally {
+    reader.releaseLock();
   }
   return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 };
@@ -473,6 +518,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   private chat: ChatWithDeletes | null = null;
   private logger: Logger;
   private client: LineBotClient;
+  private readonly channelAccessToken: string;
   private channelSecret: string;
   private readonly maxMediaBytes: number;
   private channelId: string | null = null;
@@ -494,6 +540,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       config.channelAccessToken,
       "channelAccessToken"
     );
+    this.channelAccessToken = channelAccessToken;
     this.channelSecret = requireCredential(
       config.channelSecret,
       "channelSecret"
@@ -1023,18 +1070,31 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     messageId: string,
     kind: Attachment["type"]
   ): Promise<Buffer> {
-    const { body, httpResponse } = await this.callLine(
-      () => this.client.getMessageContentWithHttpInfo(messageId),
-      { id: messageId, type: `${kind} content` }
-    );
-    if (httpResponse.status === CONTENT_PREPARING_STATUS) {
-      // The SDK holds the only reader of the HTTP body, so reading it to the
-      // end is the one way to hand the connection back; destroy() would not.
-      await finished(body.resume()).catch((error: unknown) => {
-        this.logger.debug("Could not drain a still-preparing LINE response", {
-          error,
-        });
-      });
+    const url = contentUrlFor(messageId);
+    const controller = new AbortController();
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${this.channelAccessToken}` },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw toAdapterError(
+        new HTTPFetchError(`${response.status} - ${response.statusText}`, {
+          body,
+          headers: response.headers,
+          status: response.status,
+          statusText: response.statusText,
+        }),
+        { id: messageId, type: `${kind} content` }
+      );
+    }
+    if (response.status === CONTENT_PREPARING_STATUS) {
+      controller.abort();
+      await cancelStream(
+        response.body,
+        this.logger,
+        "a still-preparing LINE response"
+      );
       throw new AdapterError(
         `LINE is still preparing this ${kind}. Call fetchData() again later.`,
         "line",
@@ -1044,13 +1104,22 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const tooLarge = () => contentTooLarge(kind, this.maxMediaBytes);
     // A missing header reads as 0 and a malformed one as NaN, so both leave
     // the limit to the byte count below.
-    if (
-      Number(httpResponse.headers.get("content-length")) > this.maxMediaBytes
-    ) {
-      body.destroy();
+    if (Number(response.headers.get("content-length")) > this.maxMediaBytes) {
+      controller.abort();
+      await cancelStream(
+        response.body,
+        this.logger,
+        "an oversized LINE response"
+      );
       throw tooLarge();
     }
-    return readableToBuffer(body, this.maxMediaBytes, tooLarge);
+    return readResponseBody(
+      response,
+      controller,
+      this.maxMediaBytes,
+      tooLarge,
+      this.logger
+    );
   }
 
   postMessage(

@@ -20,7 +20,7 @@ export default defineConfig({
     sourcemap: true,
   },
   staged: {
-    "*.{js,ts,tsx}": "bun run format",
+    "*.{js,ts,tsx}": "bun x ultracite fix",
   },
   test: {
     benchmark: {

@@ -52,6 +52,7 @@ const sentMessagesResponse = (id: string): Response =>
   jsonResponse({ sentMessages: [{ id, quoteToken: `quote-${id}` }] });
 
 interface TrackedBody {
+  cancelled: () => boolean;
   closed: () => boolean;
   pulls: () => number;
   stream: ReadableStream<Uint8Array>;
@@ -61,8 +62,12 @@ const trackedBody = (chunks: string[]): TrackedBody => {
   const encoder = new TextEncoder();
   let pulls = 0;
   let closed = false;
+  let cancelled = false;
   const stream = new ReadableStream<Uint8Array>(
     {
+      cancel() {
+        cancelled = true;
+      },
       pull(controller) {
         const chunk = chunks[pulls];
         pulls += 1;
@@ -77,7 +82,12 @@ const trackedBody = (chunks: string[]): TrackedBody => {
     // With the default of 1 the stream pulls once before anyone reads it.
     { highWaterMark: 0 }
   );
-  return { closed: () => closed, pulls: () => pulls, stream };
+  return {
+    cancelled: () => cancelled,
+    closed: () => closed,
+    pulls: () => pulls,
+    stream,
+  };
 };
 
 const signedWebhook = (message: Record<string, unknown>): Request => {
@@ -668,7 +678,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
     });
 
-    it("reads a still-preparing response to its end so fetch can reuse the connection", async () => {
+    it("cancels a still-preparing response so fetch can reuse the connection", async () => {
       const body = trackedBody(["preparing"]);
       fetchMock.mockResolvedValueOnce(
         new Response(body.stream, { status: 202 })
@@ -680,7 +690,8 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
         .catch((error: unknown) => error);
 
       expect((rejection as AdapterError).code).toBe("CONTENT_NOT_READY");
-      expect(body.closed()).toBeTruthy();
+      expect(body.cancelled()).toBeTruthy();
+      expect(body.pulls()).toBe(0);
     });
 
     it("rejects content LINE declares above 200 MB without reading it", async () => {
@@ -699,6 +710,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+      expect(body.cancelled()).toBeTruthy();
       expect(body.pulls()).toBe(0);
     });
 
@@ -714,7 +726,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
         );
       });
 
-      it("stops reading a body that grows past the limit", async () => {
+      it("stops reading and cancels a body that grows past the limit", async () => {
         const chunks = Array.from({ length: 100 }, () => "01234");
         const body = trackedBody(chunks);
         fetchMock.mockResolvedValueOnce(
@@ -728,6 +740,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
         expect(rejection).toBeInstanceOf(AdapterError);
         expect((rejection as AdapterError).code).toBe("CONTENT_TOO_LARGE");
+        expect(body.cancelled()).toBeTruthy();
         expect(body.pulls()).toBeLessThan(chunks.length);
       });
 

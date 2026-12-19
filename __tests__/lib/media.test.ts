@@ -290,6 +290,25 @@ describe(parseInboundMedia, () => {
     });
   });
 
+  it.each([
+    ["an http URL", "http://example.com/original.jpg"],
+    ["a javascript URL", `${"java"}script:alert(1)`],
+    ["a data URL", "data:image/png;base64,AAAA"],
+    ["an unparseable URL", "not a url"],
+  ])("drops %s from an external content provider", (_label, url) => {
+    expect(
+      parseInboundMedia(
+        mediaMessage({
+          contentProvider: {
+            originalContentUrl: url,
+            previewImageUrl: url,
+            type: "external",
+          },
+        })
+      )?.contentProvider
+    ).toStrictEqual({ type: "external" });
+  });
+
   it("reports which set of photos an image was sent with", () => {
     const imageSet = {
       id: "E005D41A7288F41B65593ED38FF6E9834B046AB36A37921A56BC236F13A91855",

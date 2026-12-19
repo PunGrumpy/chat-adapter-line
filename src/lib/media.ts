@@ -120,12 +120,14 @@ const readContentProvider = (
 
   const provider: LineContentProvider = { type: value.type };
 
-  if (isNonEmptyString(value.originalContentUrl)) {
-    provider.originalContentUrl = value.originalContentUrl;
+  const originalContentUrl = parseHttpsUrl(value.originalContentUrl);
+  if (originalContentUrl !== undefined) {
+    provider.originalContentUrl = originalContentUrl.href;
   }
 
-  if (isNonEmptyString(value.previewImageUrl)) {
-    provider.previewImageUrl = value.previewImageUrl;
+  const previewImageUrl = parseHttpsUrl(value.previewImageUrl);
+  if (previewImageUrl !== undefined) {
+    provider.previewImageUrl = previewImageUrl.href;
   }
 
   return provider;

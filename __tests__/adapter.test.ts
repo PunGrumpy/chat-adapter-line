@@ -1,7 +1,6 @@
 /* eslint-disable max-classes-per-file */
 import crypto from "node:crypto";
 import { once } from "node:events";
-import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
@@ -50,20 +49,25 @@ type StoredAttachment = Attachment & {
 const mocks = vi.hoisted(() => {
   class HTTPFetchError extends Error {
     status: number;
+    statusText: string;
     body: string;
     headers: Headers;
 
     constructor(
       message: string,
-      status: number,
-      body: string,
-      headers?: Headers
+      options: {
+        body: string;
+        headers?: Headers;
+        status: number;
+        statusText?: string;
+      }
     ) {
       super(message);
       this.name = "HTTPFetchError";
-      this.status = status;
-      this.body = body;
-      this.headers = headers ?? new Headers();
+      this.status = options.status;
+      this.statusText = options.statusText ?? "";
+      this.body = options.body;
+      this.headers = options.headers ?? new Headers();
     }
   }
 
@@ -72,8 +76,6 @@ const mocks = vi.hoisted(() => {
     broadcastWithHttpInfo: vi.fn<LineBotClient["broadcastWithHttpInfo"]>(),
     getBotInfo: vi.fn<LineBotClient["getBotInfo"]>(),
     getGroupSummary: vi.fn<LineBotClient["getGroupSummary"]>(),
-    getMessageContentWithHttpInfo:
-      vi.fn<LineBotClient["getMessageContentWithHttpInfo"]>(),
     getProfile: vi.fn<LineBotClient["getProfile"]>(),
     markMessagesAsReadByToken:
       vi.fn<LineBotClient["markMessagesAsReadByToken"]>(),
@@ -89,7 +91,6 @@ vi.mock(import("@line/bot-sdk"), () => {
     broadcastWithHttpInfo = mocks.broadcastWithHttpInfo;
     getBotInfo = mocks.getBotInfo;
     getGroupSummary = mocks.getGroupSummary;
-    getMessageContentWithHttpInfo = mocks.getMessageContentWithHttpInfo;
     getProfile = mocks.getProfile;
     markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     multicastWithHttpInfo = mocks.multicastWithHttpInfo;
@@ -270,11 +271,10 @@ const createNonTextChunk = async function* createNonTextChunk<T>(
 };
 
 const makeReplyTokenError = (): Error =>
-  new mocks.HTTPFetchError(
-    "400 - Bad Request",
-    400,
-    JSON.stringify({ message: "Invalid reply token" })
-  );
+  new mocks.HTTPFetchError("400 - Bad Request", {
+    body: JSON.stringify({ message: "Invalid reply token" }),
+    status: 400,
+  });
 
 const makeRateLimitError = (
   retryAfterSeconds?: number,
@@ -285,20 +285,18 @@ const makeRateLimitError = (
       ? undefined
       : { "retry-after": String(retryAfterSeconds) }
   );
-  return new mocks.HTTPFetchError(
-    "429 - Too Many Requests",
-    429,
-    reason === undefined ? "" : JSON.stringify({ message: reason }),
-    headers
-  );
+  return new mocks.HTTPFetchError("429 - Too Many Requests", {
+    body: reason === undefined ? "" : JSON.stringify({ message: reason }),
+    headers,
+    status: 429,
+  });
 };
 
 const makeLineError = (status: number, body?: Record<string, unknown>): Error =>
-  new mocks.HTTPFetchError(
-    `${status} - LINE error`,
+  new mocks.HTTPFetchError(`${status} - LINE error`, {
+    body: body === undefined ? "" : JSON.stringify(body),
     status,
-    body === undefined ? "" : JSON.stringify(body)
-  );
+  });
 
 const acceptedResponse = (requestId?: string) => ({
   body: {},
@@ -405,11 +403,43 @@ describe(LineFormatConverter, () => {
   });
 });
 
+const streamResponse = (
+  chunks: (Uint8Array | string)[],
+  init?: ResponseInit
+): { cancelled: () => boolean; response: Response } => {
+  const encoder = new TextEncoder();
+  let index = 0;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    },
+    pull(controller) {
+      const chunk = chunks[index];
+      index += 1;
+      if (chunk === undefined) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(
+        typeof chunk === "string" ? encoder.encode(chunk) : chunk
+      );
+    },
+  });
+  return {
+    cancelled: () => cancelled,
+    response: new Response(stream, init ?? { status: 200 }),
+  };
+};
+
 describe(LineAdapter, () => {
   let adapter: LineAdapter;
+  let fetchMock: Mock<typeof fetch>;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
     mocks.getBotInfo.mockResolvedValue({
       basicId: "@linebot",
       chatMode: "bot",
@@ -422,6 +452,7 @@ describe(LineAdapter, () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   const deliverEvent = async (
@@ -1963,35 +1994,38 @@ describe(LineAdapter, () => {
       expect(adapter.parseMessage(event).attachments[0].url).toBeUndefined();
     });
 
-    it("still fetches content lazily through the LINE client", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from([Buffer.from("file-bytes")]),
-        httpResponse: new Response(null, { status: 200 }),
-      });
+    it("still fetches content lazily through the LINE data API", async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(Buffer.from("file-bytes"), { status: 200 })
+      );
       const event = makeEvent({
         message: { fileName: "report.pdf", id: "file-1", type: "file" },
       } as never);
       const [attachment] = adapter.parseMessage(event).attachments;
 
-      expect(mocks.getMessageContentWithHttpInfo).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
 
       const data = await attachment.fetchData?.();
 
-      expect(mocks.getMessageContentWithHttpInfo).toHaveBeenCalledWith(
-        "file-1"
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://api-data.line.me/v2/bot/message/file-1/content",
+        expect.objectContaining({
+          headers: {
+            Authorization: `Bearer ${validConfig.channelAccessToken}`,
+          },
+        })
       );
       expect(data?.toString()).toBe("file-bytes");
     });
 
     it("joins content that arrives in several chunks", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from([
+      fetchMock.mockResolvedValueOnce(
+        streamResponse([
           Buffer.from("part-1|"),
           Buffer.from("part-2|"),
           "part-3",
-        ]),
-        httpResponse: new Response(null, { status: 200 }),
-      });
+        ]).response
+      );
       const event = makeEvent({
         message: { id: "img-9", type: "image" },
       } as never);
@@ -2003,8 +2037,14 @@ describe(LineAdapter, () => {
     });
 
     it("maps a rate-limited content download to AdapterRateLimitError", async () => {
-      mocks.getMessageContentWithHttpInfo.mockRejectedValue(
-        makeRateLimitError(7)
+      fetchMock.mockResolvedValueOnce(
+        Response.json(
+          { message: "Too many requests" },
+          {
+            headers: { "Retry-After": "7" },
+            status: 429,
+          }
+        )
       );
       const event = makeEvent({
         message: { id: "img-429", type: "image" },
@@ -2017,10 +2057,7 @@ describe(LineAdapter, () => {
     });
 
     it("rejects with CONTENT_NOT_READY while LINE is still preparing the content", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from([]),
-        httpResponse: new Response(null, { status: 202 }),
-      });
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
       const event = makeEvent({
         message: { id: "vid-202", type: "video" },
       } as never);
@@ -2039,10 +2076,9 @@ describe(LineAdapter, () => {
     });
 
     it("resolves with the bytes once LINE has finished preparing the content", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from([Buffer.from("video-bytes")]),
-        httpResponse: new Response(null, { status: 200 }),
-      });
+      fetchMock.mockResolvedValueOnce(
+        new Response(Buffer.from("video-bytes"), { status: 200 })
+      );
       const event = makeEvent({
         message: { id: "vid-200", type: "video" },
       } as never);
@@ -2106,10 +2142,9 @@ describe(LineAdapter, () => {
     });
 
     it("restores fetchData on an attachment that came back from JSON", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from([Buffer.from("image-bytes")]),
-        httpResponse: new Response(null, { status: 200 }),
-      });
+      fetchMock.mockResolvedValueOnce(
+        new Response(Buffer.from("image-bytes"), { status: 200 })
+      );
       const event = makeEvent({
         message: {
           contentProvider: { type: "line" },
@@ -2126,14 +2161,14 @@ describe(LineAdapter, () => {
 
       expect(stored.fetchData).toBeUndefined();
       expect(data?.toString()).toBe("image-bytes");
-      expect(mocks.getMessageContentWithHttpInfo).toHaveBeenCalledWith("img-1");
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://api-data.line.me/v2/bot/message/img-1/content",
+        expect.anything()
+      );
     });
 
     it("reports CONTENT_NOT_READY from a restored attachment LINE is still preparing", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from([]),
-        httpResponse: new Response(null, { status: 202 }),
-      });
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
       const event = makeEvent({
         message: {
           contentProvider: { type: "line" },
@@ -2198,14 +2233,11 @@ describe(LineAdapter, () => {
     const tooLarge = { adapter: "line", code: "CONTENT_TOO_LARGE" };
 
     it("rejects before reading when LINE declares more than the limit", async () => {
-      const body = Readable.from([Buffer.from("01234567890")]);
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body,
-        httpResponse: new Response(null, {
-          headers: { "content-length": "11" },
-          status: 200,
-        }),
-      });
+      const { cancelled, response } = streamResponse(
+        [Buffer.from("01234567890")],
+        { headers: { "content-length": "11" }, status: 200 }
+      );
+      fetchMock.mockResolvedValueOnce(response);
 
       const rejection = await fetchImage(await limitedAdapter(10)).catch(
         (error: unknown) => error
@@ -2213,15 +2245,17 @@ describe(LineAdapter, () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect(rejection).toMatchObject(tooLarge);
-      expect(body.destroyed).toBeTruthy();
+      expect(cancelled()).toBeTruthy();
     });
 
     it("stops reading once the content passes the limit", async () => {
-      const body = Readable.from(["01234", "56789", "X", "never read"]);
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body,
-        httpResponse: new Response(null, { status: 200 }),
-      });
+      const { cancelled, response } = streamResponse([
+        "01234",
+        "56789",
+        "X",
+        "never read",
+      ]);
+      fetchMock.mockResolvedValueOnce(response);
 
       const rejection = await fetchImage(await limitedAdapter(10)).catch(
         (error: unknown) => error
@@ -2229,14 +2263,13 @@ describe(LineAdapter, () => {
 
       expect(rejection).toBeInstanceOf(AdapterError);
       expect(rejection).toMatchObject(tooLarge);
-      expect(body.destroyed).toBeTruthy();
+      expect(cancelled()).toBeTruthy();
     });
 
     it("returns content exactly at the limit", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from(["01234", "56789"]),
-        httpResponse: new Response(null, { status: 200 }),
-      });
+      fetchMock.mockResolvedValueOnce(
+        streamResponse(["01234", "56789"]).response
+      );
 
       const data = await fetchImage(await limitedAdapter(10));
 
@@ -2244,13 +2277,12 @@ describe(LineAdapter, () => {
     });
 
     it("rejects content LINE declares above 200 MB by default", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from(["small"]),
-        httpResponse: new Response(null, {
+      fetchMock.mockResolvedValueOnce(
+        streamResponse(["small"], {
           headers: { "content-length": String(DEFAULT_LIMIT + 1) },
           status: 200,
-        }),
-      });
+        }).response
+      );
 
       const rejection = await fetchImage(await limitedAdapter()).catch(
         (error: unknown) => error
@@ -2260,32 +2292,30 @@ describe(LineAdapter, () => {
     });
 
     it("accepts content LINE declares at exactly 200 MB by default", async () => {
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body: Readable.from(["ok"]),
-        httpResponse: new Response(null, {
+      fetchMock.mockResolvedValueOnce(
+        streamResponse(["ok"], {
           headers: { "content-length": String(DEFAULT_LIMIT) },
           status: 200,
-        }),
-      });
+        }).response
+      );
 
       const data = await fetchImage(await limitedAdapter());
 
       expect(String(data)).toBe("ok");
     });
 
-    it("reads a still-preparing response to its end so its connection is released", async () => {
-      const body = Readable.from(["partial"]);
-      mocks.getMessageContentWithHttpInfo.mockResolvedValue({
-        body,
-        httpResponse: new Response(null, { status: 202 }),
+    it("cancels a still-preparing response so its connection is released", async () => {
+      const { cancelled, response } = streamResponse(["partial"], {
+        status: 202,
       });
+      fetchMock.mockResolvedValueOnce(response);
 
       const rejection = await fetchImage(await limitedAdapter()).catch(
         (error: unknown) => error
       );
 
       expect(rejection).toMatchObject({ code: "CONTENT_NOT_READY" });
-      expect(body.readableEnded).toBeTruthy();
+      expect(cancelled()).toBeTruthy();
     });
 
     it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
@@ -2544,11 +2574,10 @@ describe(LineAdapter, () => {
     it("does not retry push when a 400 has another error message", async () => {
       await seedReplyToken(adapter, { replyToken: "fresh-reply-token" });
       mocks.replyMessage.mockRejectedValueOnce(
-        new mocks.HTTPFetchError(
-          "400 - Bad Request",
-          400,
-          JSON.stringify({ message: "The request body has 2 error(s)" })
-        )
+        new mocks.HTTPFetchError("400 - Bad Request", {
+          body: JSON.stringify({ message: "The request body has 2 error(s)" }),
+          status: 400,
+        })
       );
 
       await expect(
@@ -2908,8 +2937,8 @@ describe(LineAdapter, () => {
     });
 
     it("says which media could not be found", async () => {
-      mocks.getMessageContentWithHttpInfo.mockRejectedValueOnce(
-        makeLineError(404, { message: "not found" })
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ message: "not found" }, { status: 404 })
       );
       const event = makeEvent({
         message: { id: "img-404", type: "image" },
@@ -3655,7 +3684,10 @@ describe(LineAdapter, () => {
 
     it("turns a 429 from LINE into AdapterRateLimitError", async () => {
       mocks.markMessagesAsReadByToken.mockRejectedValueOnce(
-        new mocks.HTTPFetchError("429 - Too Many Requests", 429, "{}")
+        new mocks.HTTPFetchError("429 - Too Many Requests", {
+          body: "{}",
+          status: 429,
+        })
       );
       const message = withReadToken("read-1");
 

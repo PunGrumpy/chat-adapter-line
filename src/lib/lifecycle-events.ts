@@ -42,7 +42,7 @@ const readMembers = (members: unknown): string[] | undefined => {
   const userIds = members
     .filter(isRecord)
     .map((member) => member.userId)
-    .filter((userId): userId is string => typeof userId === "string");
+    .filter((userId): userId is string => isNonEmptyString(userId));
 
   return userIds.length > 0 ? userIds : undefined;
 };

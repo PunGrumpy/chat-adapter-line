@@ -207,7 +207,7 @@ const parseWebhookPayload = (
 
 const hasValidEventPayload = (event: Record<string, unknown>): boolean => {
   if (event.type === "message") {
-    return isRecord(event.message);
+    return isRecord(event.message) && typeof event.message.type === "string";
   }
   if (event.type === "postback") {
     return isRecord(event.postback) && typeof event.postback.data === "string";
@@ -736,7 +736,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const lifecycle = toLifecycleEvent(event, threadId, sourceId);
 
     if (
-      lifecycle.mode === "active" &&
+      event.mode === "active" &&
       !lifecycle.isRedelivery &&
       lifecycle.replyToken !== undefined &&
       !isVerificationReplyToken(lifecycle.replyToken)
@@ -766,7 +766,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     void this.chat.processMessageDeleted(
       {
         adapter: this,
-        channelId: this.channelIdFromThreadId(threadId),
+        channelId: threadId,
         deletedAt: new Date(event.timestamp),
         messageId: event.unsend.messageId,
         raw: event,
@@ -803,7 +803,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       userIds = lifecycle.members ?? [];
     }
 
-    const channelId = this.channelIdFromThreadId(lifecycle.threadId);
+    const channelId = lifecycle.threadId;
     for (const userId of userIds) {
       this.chat.processMemberJoinedChannel(
         { adapter: this, channelId, userId },

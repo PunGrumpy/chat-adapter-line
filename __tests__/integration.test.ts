@@ -26,20 +26,25 @@ import { installedChatIsAtLeast } from "./chat-version.js";
 const mocks = vi.hoisted(() => {
   class HTTPFetchError extends Error {
     status: number;
+    statusText: string;
     body: string;
     headers: Headers;
 
     constructor(
       message: string,
-      status: number,
-      body: string,
-      headers?: Headers
+      options: {
+        body: string;
+        headers?: Headers;
+        status: number;
+        statusText?: string;
+      }
     ) {
       super(message);
       this.name = "HTTPFetchError";
-      this.status = status;
-      this.body = body;
-      this.headers = headers ?? new Headers();
+      this.status = options.status;
+      this.statusText = options.statusText ?? "";
+      this.body = options.body;
+      this.headers = options.headers ?? new Headers();
     }
   }
 

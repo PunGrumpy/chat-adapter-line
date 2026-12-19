@@ -219,8 +219,8 @@ const readResponseBody = async (
       chunks.push(Buffer.from(value));
     }
     if (overflowed) {
-      controller.abort();
       await cancelStream(reader, logger, "an oversized LINE response");
+      controller.abort();
       throw tooLarge();
     }
   } finally {
@@ -1089,12 +1089,12 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       );
     }
     if (response.status === CONTENT_PREPARING_STATUS) {
-      controller.abort();
       await cancelStream(
         response.body,
         this.logger,
         "a still-preparing LINE response"
       );
+      controller.abort();
       throw new AdapterError(
         `LINE is still preparing this ${kind}. Call fetchData() again later.`,
         "line",
@@ -1105,12 +1105,12 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     // A missing header reads as 0 and a malformed one as NaN, so both leave
     // the limit to the byte count below.
     if (Number(response.headers.get("content-length")) > this.maxMediaBytes) {
-      controller.abort();
       await cancelStream(
         response.body,
         this.logger,
         "an oversized LINE response"
       );
+      controller.abort();
       throw tooLarge();
     }
     return readResponseBody(

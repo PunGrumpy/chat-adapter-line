@@ -36,6 +36,35 @@ describe(lastGraphemeBoundary, () => {
   it("returns 0 when the first cluster is longer than the limit", () => {
     expect(lastGraphemeBoundary(`${FAMILY}b`, 4)).toBe(0);
   });
+
+  it("returns 0 when the limit is 0 or negative", () => {
+    expect(lastGraphemeBoundary("abc", 0)).toBe(0);
+    expect(lastGraphemeBoundary("abc", -5)).toBe(0);
+    expect(lastGraphemeBoundary("", -1)).toBe(0);
+  });
+
+  it("handles exact boundaries on surrogate pairs and ZWJ emoji", () => {
+    const surrogateText = "a😀b";
+    expect(lastGraphemeBoundary(surrogateText, 1)).toBe(1);
+    expect(lastGraphemeBoundary(surrogateText, 2)).toBe(1);
+    expect(lastGraphemeBoundary(surrogateText, 3)).toBe(3);
+
+    const familyText = `a${FAMILY}b`;
+    expect(lastGraphemeBoundary(familyText, 1)).toBe(1);
+    expect(lastGraphemeBoundary(familyText, 1 + FAMILY.length)).toBe(
+      1 + FAMILY.length
+    );
+  });
+
+  it("finds the boundary accurately on a long string", () => {
+    const cluster = "กี่";
+    const text = cluster.repeat(20_000);
+
+    expect(lastGraphemeBoundary(text, 30_000)).toBe(30_000);
+    expect(lastGraphemeBoundary(text, 30_001)).toBe(30_000);
+    expect(lastGraphemeBoundary(text, 30_002)).toBe(30_000);
+    expect(lastGraphemeBoundary(text, 30_003)).toBe(30_003);
+  });
 });
 
 describe(truncateGraphemes, () => {

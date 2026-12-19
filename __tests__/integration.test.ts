@@ -1446,26 +1446,29 @@ describe("LINE adapter inside a real Chat", () => {
       }
     );
 
-    it("shows LINE's loading animation for thread.startTyping() in a DM", async () => {
-      const posted: string[] = [];
-      bot.onNewMention(async (thread) => {
-        await thread.startTyping();
-        const sent = await thread.post("working on it");
-        posted.push(sent.text);
-      });
-      const event = makeDmTextEvent("please help");
+    it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_DIRECT_MESSAGES))(
+      "shows LINE's loading animation for thread.startTyping() in a DM",
+      async () => {
+        const posted: string[] = [];
+        bot.onNewMention(async (thread) => {
+          await thread.startTyping();
+          const sent = await thread.post("working on it");
+          posted.push(sent.text);
+        });
+        const event = makeDmTextEvent("please help");
 
-      await postWebhook([event]);
+        await postWebhook([event]);
 
-      expect(posted).toStrictEqual(["working on it"]);
-      expect(mocks.showLoadingAnimation).toHaveBeenCalledExactlyOnceWith({
-        chatId: DM_USER_ID,
-        loadingSeconds: 20,
-      });
-      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
-        messages: [{ text: "working on it", type: "text" }],
-        replyToken: event.replyToken,
-      });
-    });
+        expect(posted).toStrictEqual(["working on it"]);
+        expect(mocks.showLoadingAnimation).toHaveBeenCalledExactlyOnceWith({
+          chatId: DM_USER_ID,
+          loadingSeconds: 20,
+        });
+        expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [{ text: "working on it", type: "text" }],
+          replyToken: event.replyToken,
+        });
+      }
+    );
   });
 });

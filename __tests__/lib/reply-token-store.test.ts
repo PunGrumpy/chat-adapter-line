@@ -160,15 +160,18 @@ describe(ReplyTokenStore, () => {
 
   it("prunes an expired thread before evicting a live thread", () => {
     const store = new ReplyTokenStore(55_000, 2);
-    store.add("expired-front", "old-token");
-    vi.advanceTimersByTime(30_000);
-    store.add("live-second", "live-token");
-    vi.advanceTimersByTime(25_500);
-    store.add("new-third", "new-token");
+    store.add("expired-back", "old");
+    vi.advanceTimersByTime(10_000);
+    store.add("live-front", "live");
+    vi.advanceTimersByTime(10_000);
+    store.add("expired-back", "newer");
+    store.take("expired-back");
+    vi.advanceTimersByTime(35_500);
+    store.add("new-third", "new");
 
-    expect(store.take("expired-front")).toBeUndefined();
-    expect(store.take("live-second")?.token).toBe("live-token");
-    expect(store.take("new-third")?.token).toBe("new-token");
+    expect(store.take("expired-back")).toBeUndefined();
+    expect(store.take("live-front")?.token).toBe("live");
+    expect(store.take("new-third")?.token).toBe("new");
   });
 
   it("returns the token before the TTL elapses", () => {

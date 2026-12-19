@@ -1033,6 +1033,20 @@ describe(LineAdapter, () => {
           webhookEventId: "evt-beacon-1",
         },
       ],
+      ["a null event", null],
+      [
+        "a message event with no message object",
+        makeEvent({ message: null as never }),
+      ],
+      [
+        "a postback event with no string data",
+        makePostbackEvent({ postback: { data: 123 as never } }),
+      ],
+      [
+        "an event with an unknown source type",
+        makeEvent({ source: { type: "channel" as never, userId: "u-123" } }),
+      ],
+      ["an event with an empty reply token", makeEvent({ replyToken: "" })],
     ])("skips %s it does not handle", async (_label, event) => {
       const response = await adapter.handleWebhook(
         signedRequest({ destination: "ch-123", events: [event] })
@@ -1359,6 +1373,39 @@ describe(LineAdapter, () => {
         replyToken: "follow-token",
       });
       expect(mocks.pushMessage).not.toHaveBeenCalled();
+    });
+
+    it("does not store reply tokens from redelivered or standby lifecycle events", async () => {
+      mocks.pushMessage.mockResolvedValue({
+        sentMessages: [{ id: "pushed-1" }],
+      });
+
+      await deliverEvent(
+        makeLifecycleEvent({
+          deliveryContext: { isRedelivery: true },
+          replyToken: "redelivered-token",
+        })
+      );
+      await deliverEvent(
+        makeLifecycleEvent({
+          mode: "standby",
+          replyToken: "standby-token",
+        })
+      );
+      await adapter.postMessage("line:bot-123:user:u-123", "Welcome");
+
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["null", null],
+      ["a string", "hello"],
+      ["a non-array events field", { destination: "ch-123", events: {} }],
+    ])("ignores a malformed webhook envelope (%s)", async (_label, body) => {
+      const response = await adapter.handleWebhook(signedRequest(body));
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).not.toHaveBeenCalled();
     });
 
     it("ignores a dummy reply token from the LINE console verifier", async () => {

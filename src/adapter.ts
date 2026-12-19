@@ -37,7 +37,11 @@ import { ExpiringMap } from "./lib/expiring-map.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
 import { isNonEmptyString, isPositiveInteger, isRecord } from "./lib/guards.js";
-import { isLifecycleEvent, toLifecycleEvent } from "./lib/lifecycle-events.js";
+import {
+  isLifecycleEvent,
+  isSource,
+  toLifecycleEvent,
+} from "./lib/lifecycle-events.js";
 import { parseInboundLocation } from "./lib/locations.js";
 import { parseInboundMedia } from "./lib/media.js";
 import { parseInboundMentions } from "./lib/mentions.js";
@@ -78,7 +82,6 @@ import type {
   LinePostbackEvent,
   LineThreadId,
   LineUnsendEvent,
-  LineWebhookPayload,
 } from "./types.js";
 
 export { LineFormatConverter } from "./lib/format-converter.js";
@@ -181,15 +184,43 @@ const readableToBuffer = async (
   return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 };
 
-const isLineEvent = (
-  event: LineEvent | Record<string, unknown>
-): event is LineEvent =>
-  (event.type === "message" || event.type === "postback") &&
-  typeof event.source === "object" &&
-  event.source !== null &&
-  typeof (event.source as Record<string, unknown>).type === "string" &&
-  typeof event.timestamp === "number" &&
-  typeof event.replyToken === "string" &&
+const parseWebhookPayload = (
+  body: string
+): { destination: string; events: unknown[] } | "invalid" | "empty" => {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    return "invalid";
+  }
+
+  if (!isRecord(payload) || !Array.isArray(payload.events)) {
+    return "empty";
+  }
+
+  return {
+    destination:
+      typeof payload.destination === "string" ? payload.destination : "",
+    events: payload.events,
+  };
+};
+
+const hasValidEventPayload = (event: Record<string, unknown>): boolean => {
+  if (event.type === "message") {
+    return isRecord(event.message);
+  }
+  if (event.type === "postback") {
+    return isRecord(event.postback) && typeof event.postback.data === "string";
+  }
+  return false;
+};
+
+const isLineEvent = (event: unknown): event is LineEvent =>
+  isRecord(event) &&
+  hasValidEventPayload(event) &&
+  isSource(event.source) &&
+  Number.isFinite(event.timestamp) &&
+  isNonEmptyString(event.replyToken) &&
   typeof event.webhookEventId === "string";
 
 const getMimeType = (kind: LineMediaMetadata["kind"]): string => {
@@ -205,22 +236,22 @@ const getMimeType = (kind: LineMediaMetadata["kind"]): string => {
   return "application/octet-stream";
 };
 
-const parseLineErrorMessage = (body: string): string | undefined => {
+const parseLineErrorBody = (
+  body: string
+): Record<string, unknown> | undefined => {
   try {
     const parsed: unknown = JSON.parse(body);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "message" in parsed &&
-      typeof parsed.message === "string"
-    ) {
-      return parsed.message;
-    }
+    return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }
+};
 
-  return undefined;
+const parseLineErrorMessage = (body: string): string | undefined => {
+  const parsed = parseLineErrorBody(body);
+  return parsed !== undefined && isNonEmptyString(parsed.message)
+    ? parsed.message
+    : undefined;
 };
 
 const describeLineErrorDetail = (detail: unknown): string | undefined => {
@@ -233,13 +264,8 @@ const describeLineErrorDetail = (detail: unknown): string | undefined => {
 };
 
 const describeLineError = (body: string): string | undefined => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed) || !isNonEmptyString(parsed.message)) {
+  const parsed = parseLineErrorBody(body);
+  if (parsed === undefined || !isNonEmptyString(parsed.message)) {
     return undefined;
   }
   const details = Array.isArray(parsed.details)
@@ -594,14 +620,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return new Response("Invalid signature", { status: 401 });
     }
 
-    let payload: LineWebhookPayload;
-    try {
-      payload = JSON.parse(body);
-    } catch {
+    const payload = parseWebhookPayload(body);
+    if (payload === "invalid") {
       return new Response("Invalid JSON", { status: 400 });
     }
-
-    if (!payload.events) {
+    if (payload === "empty") {
       return new Response("OK", { status: 200 });
     }
 
@@ -713,6 +736,8 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const lifecycle = toLifecycleEvent(event, threadId, sourceId);
 
     if (
+      lifecycle.mode === "active" &&
+      !lifecycle.isRedelivery &&
       lifecycle.replyToken !== undefined &&
       !isVerificationReplyToken(lifecycle.replyToken)
     ) {
@@ -911,9 +936,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       typeof raw.message.quoteToken === "string"
         ? raw.message.quoteToken
         : undefined;
-    const markAsReadToken = isNonEmptyString(raw.message.markAsReadToken)
-      ? raw.message.markAsReadToken
-      : undefined;
+    const markAsReadToken = readMarkAsReadToken(raw);
     const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
       ? raw.message.quotedMessageId
       : undefined;

@@ -3359,6 +3359,46 @@ describe(LineAdapter, () => {
       expect(result.metadata).toStrictEqual({});
     });
 
+    it("does not cache transient user fetch failures", async () => {
+      mocks.getProfile
+        .mockRejectedValueOnce(makeLineError(500, { message: "boom" }))
+        .mockResolvedValueOnce({ displayName: "Recovered", userId: "u-123" });
+
+      const first = await adapter.fetchThread("line:bot-123:user:u-123");
+      const second = await adapter.fetchThread("line:bot-123:user:u-123");
+
+      expect(first.metadata).toStrictEqual({});
+      expect(second.metadata).toStrictEqual({ displayName: "Recovered" });
+      expect(mocks.getProfile).toHaveBeenCalledTimes(2);
+    });
+
+    it("caches a 404 user lookup fallback", async () => {
+      mocks.getProfile.mockRejectedValue(
+        makeLineError(404, { message: "Not found" })
+      );
+
+      await adapter.fetchThread("line:bot-123:user:u-404");
+      await adapter.fetchThread("line:bot-123:user:u-404");
+
+      expect(mocks.getProfile).toHaveBeenCalledOnce();
+    });
+
+    it("does not cache transient group fetch failures", async () => {
+      mocks.getGroupSummary
+        .mockRejectedValueOnce(makeLineError(500, { message: "boom" }))
+        .mockResolvedValueOnce({
+          groupId: "g-123",
+          groupName: "Recovered Group",
+        });
+
+      const first = await adapter.fetchThread("line:bot-123:group:g-123");
+      const second = await adapter.fetchThread("line:bot-123:group:g-123");
+
+      expect(first.metadata).toStrictEqual({});
+      expect(second.channelName).toBe("Recovered Group");
+      expect(mocks.getGroupSummary).toHaveBeenCalledTimes(2);
+    });
+
     it("fetches group thread info", async () => {
       mocks.getGroupSummary.mockResolvedValue({
         groupId: "g-123",

@@ -6,6 +6,10 @@ on:
       - main
   pull_request:
 
+concurrency:
+  group: code-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -21,10 +25,12 @@ jobs:
             command: bun run lint
           - name: Typecheck
             command: bun run typecheck
+          - name: Build
+            command: bun run build
           - name: Test
-            command: bun run build && bun run test
+            command: bun run test
           - name: Test (chat 4.17.0)
-            command: bun add --dev chat@4.17.0 && bun run build && bun run typecheck && bun run test
+            command: bun add --dev chat@4.17.0 && bun run typecheck && bun run build && bun run test
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

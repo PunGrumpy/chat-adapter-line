@@ -15,6 +15,7 @@ import {
   validateRetryKey,
 } from "../../src/lib/outbound.js";
 import { MAX_TEXT_LENGTH } from "../../src/lib/text-v2.js";
+import type { LinePostableMessage } from "../../src/types.js";
 
 const converter = new LineFormatConverter();
 
@@ -728,11 +729,202 @@ describe(validateMulticastRecipients, () => {
 });
 
 describe(linePostable, () => {
-  it("returns the same object so the adapter sees the LINE fields", () => {
-    const postable = {
-      audio: { duration: 1, originalContentUrl: "https://x/a.m4a" },
-    };
+  const unchangedCases: [string, LinePostableMessage][] = [
+    ["string", "hello"],
+    ["raw", { raw: "hello" }],
+    ["markdown", { markdown: "**hello**" }],
+    ["ast", { ast: parseMarkdown("hello") }],
+    ["card", { card: { children: [], title: "Card", type: "card" } }],
+    ["CardElement", { children: [], title: "Card", type: "card" }],
+  ];
 
-    expect(linePostable(postable)).toBe(postable);
-  });
+  it.each(unchangedCases)(
+    "returns a %s postable unchanged",
+    (_label, input) => {
+      expect(linePostable(input)).toBe(input);
+    }
+  );
+
+  const lineNativeCases: [
+    string,
+    Exclude<LinePostableMessage, string>,
+    string,
+    messagingApi.Message[],
+  ][] = [
+    [
+      "text with quoteToken",
+      { quoteToken: "qt-1", text: "Got it" },
+      "Got it",
+      [{ quoteToken: "qt-1", text: "Got it", type: "text" }],
+    ],
+    [
+      "text with mentions",
+      {
+        mentions: [{ index: 3, length: 6, userId: "U-alice" }],
+        text: "Hi @Alice",
+      },
+      "Hi @Alice",
+      [
+        {
+          substitution: {
+            mention0: {
+              mentionee: { type: "user", userId: "U-alice" },
+              type: "mention",
+            },
+          },
+          text: "Hi {mention0}",
+          type: "textV2",
+        },
+      ],
+    ],
+    [
+      "text with emojis",
+      {
+        emojis: [
+          { emojiId: "001", index: 6, productId: "5ac1bfd5040ab15980c9b435" },
+        ],
+        text: "Hello $",
+      },
+      "Hello $",
+      [
+        {
+          substitution: {
+            emoji0: {
+              emojiId: "001",
+              productId: "5ac1bfd5040ab15980c9b435",
+              type: "emoji",
+            },
+          },
+          text: "Hello {emoji0}",
+          type: "textV2",
+        },
+      ],
+    ],
+    [
+      "flex",
+      {
+        flex: {
+          altText: "Order summary",
+          contents: {
+            body: { contents: [], layout: "vertical", type: "box" },
+            type: "bubble",
+          },
+        },
+      },
+      "Order summary",
+      [
+        {
+          altText: "Order summary",
+          contents: {
+            body: { contents: [], layout: "vertical", type: "box" },
+            type: "bubble",
+          },
+          type: "flex",
+        },
+      ],
+    ],
+    [
+      "location",
+      {
+        location: {
+          address: "1-3 Kioicho, Chiyoda-ku, Tokyo",
+          latitude: 35.67966,
+          longitude: 139.73669,
+          title: "Tokyo Office",
+        },
+      },
+      "Tokyo Office",
+      [
+        {
+          address: "1-3 Kioicho, Chiyoda-ku, Tokyo",
+          latitude: 35.67966,
+          longitude: 139.73669,
+          title: "Tokyo Office",
+          type: "location",
+        },
+      ],
+    ],
+    [
+      "image",
+      {
+        image: {
+          originalContentUrl: "https://example.com/photo.jpg",
+          previewImageUrl: "https://example.com/preview.jpg",
+        },
+      },
+      "",
+      [
+        {
+          originalContentUrl: "https://example.com/photo.jpg",
+          previewImageUrl: "https://example.com/preview.jpg",
+          type: "image",
+        },
+      ],
+    ],
+    [
+      "video",
+      {
+        video: {
+          originalContentUrl: "https://example.com/clip.mp4",
+          previewImageUrl: "https://example.com/preview.jpg",
+        },
+      },
+      "",
+      [
+        {
+          originalContentUrl: "https://example.com/clip.mp4",
+          previewImageUrl: "https://example.com/preview.jpg",
+          type: "video",
+        },
+      ],
+    ],
+    [
+      "audio",
+      {
+        audio: {
+          duration: 5000,
+          originalContentUrl: "https://example.com/clip.m4a",
+        },
+      },
+      "",
+      [
+        {
+          duration: 5000,
+          originalContentUrl: "https://example.com/clip.m4a",
+          type: "audio",
+        },
+      ],
+    ],
+    [
+      "sticker",
+      {
+        quoteToken: "qt-2",
+        sticker: { packageId: "446", stickerId: "1988" },
+      },
+      "",
+      [
+        {
+          packageId: "446",
+          quoteToken: "qt-2",
+          stickerId: "1988",
+          type: "sticker",
+        },
+      ],
+    ],
+  ];
+
+  it.each(lineNativeCases)(
+    "attaches a fallback raw field for %s without mutating the input",
+    (_label, input, expectedRaw, expectedLineMessages) => {
+      const original = structuredClone(input);
+      const wrapped = linePostable(original);
+
+      expect(wrapped).not.toBe(original);
+      expect("raw" in original).toBeFalsy();
+      expect(wrapped).toStrictEqual({ ...original, raw: expectedRaw });
+      expect(toLineMessages(wrapped, converter)).toStrictEqual(
+        expectedLineMessages
+      );
+    }
+  );
 });

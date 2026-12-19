@@ -9,15 +9,16 @@ import type {
   LineBotClient,
   messagingApi,
 } from "@line/bot-sdk";
-import { Chat } from "chat";
-import type { Message, Thread } from "chat";
+import { Card, CardText, Chat } from "chat";
+import type { AdapterPostableMessage, Message, Thread } from "chat";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createLineAdapter } from "../src/index.js";
+import { createLineAdapter, linePostable } from "../src/index.js";
 import type {
   LineEvent,
   LineLifecycleRawEvent,
   LineMessageEvent,
+  LinePostableMessage,
   LinePostbackEvent,
   LineUnsendEvent,
 } from "../src/types.js";
@@ -96,6 +97,7 @@ const botMention: NonNullable<LineMessageEvent["message"]["mention"]> = {
 };
 
 const FIRST_CHAT_VERSION_WITH_HISTORY = { major: 4, minor: 20 };
+const FIRST_CHAT_VERSION_WITH_DIRECT_MESSAGES = { major: 4, minor: 20 };
 const FIRST_CHAT_VERSION_WITH_CONCURRENCY = { major: 4, minor: 25 };
 const FIRST_CHAT_VERSION_WITH_ATTACHMENT_REHYDRATION = { major: 4, minor: 27 };
 const FIRST_CHAT_VERSION_WITH_MESSAGE_DELETES = { major: 4, minor: 37 };
@@ -132,6 +134,25 @@ const makeGroupTextEvent = (
     mode: "active",
     replyToken: `reply-token-${number}`,
     source: { groupId: GROUP_ID, type: "group", userId: SENDER_ID },
+    timestamp: Date.now(),
+    type: "message",
+    webhookEventId: `event-${number}`,
+  };
+};
+
+const makeDmTextEvent = (text: string): LineMessageEvent => {
+  const number = nextEventNumber();
+  return {
+    deliveryContext: { isRedelivery: false },
+    message: {
+      id: `msg-${number}`,
+      quoteToken: `quote-${number}`,
+      text,
+      type: "text",
+    },
+    mode: "active",
+    replyToken: `reply-token-${number}`,
+    source: { type: "user", userId: DM_USER_ID },
     timestamp: Date.now(),
     type: "message",
     webhookEventId: `event-${number}`,
@@ -295,23 +316,40 @@ const markAsRead = async (
 };
 
 /**
+ * `chat` 4.17.0 has no `onDirectMessage`, so the method is declared here and
+ * joined to whichever `Chat` the installed `chat` exports.
+ */
+type ChatWithDirectMessages = ReturnType<typeof createBot> & {
+  onDirectMessage?: (
+    handler: (thread: Thread, message: Message) => void | Promise<void>
+  ) => void;
+};
+
+const onDirectMessage = (
+  handler: (thread: Thread, message: Message) => void | Promise<void>
+): void => {
+  const chat: ChatWithDirectMessages = bot;
+  chat.onDirectMessage?.(handler);
+};
+
+/**
  * `chat` 4.17.0 has no `Thread.reply`, so the method is declared here and
  * joined to whichever `Thread` the installed `chat` exports.
  */
 type ThreadWithReplies = Thread & {
   reply?: (
     target: Message,
-    message: string | AsyncIterable<string>
+    message: AdapterPostableMessage | AsyncIterable<string>
   ) => Promise<unknown>;
 };
 
 const reply = async (
   thread: Thread,
   target: Message,
-  message: string | AsyncIterable<string>
-): Promise<void> => {
+  message: AdapterPostableMessage | AsyncIterable<string>
+): Promise<unknown> => {
   const replying: ThreadWithReplies = thread;
-  await replying.reply?.(target, message);
+  return await replying.reply?.(target, message);
 };
 
 /**
@@ -866,6 +904,42 @@ describe("LINE adapter inside a real Chat", () => {
       });
     });
 
+    it.runIf(repliesRun)(
+      "quotes a sticker sent through linePostable()",
+      async () => {
+        const sentIds: string[] = [];
+        bot.onNewMention(async (thread, message) => {
+          const sent = (await reply(
+            thread,
+            message,
+            linePostable({
+              sticker: { packageId: "446", stickerId: "1988" },
+            })
+          )) as { id: string } | undefined;
+          if (sent) {
+            sentIds.push(sent.id);
+          }
+        });
+        const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+        await postWebhook([event]);
+
+        expect(sentIds).toStrictEqual(["sent-1"]);
+        expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [
+            {
+              packageId: "446",
+              quoteToken: event.message.quoteToken,
+              stickerId: "1988",
+              type: "sticker",
+            },
+          ],
+          replyToken: event.replyToken,
+        });
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
     it("quotes from another instance that shares the state adapter", async () => {
       const state = createMemoryState();
       bot = createBot({ state });
@@ -1120,5 +1194,278 @@ describe("LINE adapter inside a real Chat", () => {
         }
       }
     );
+  });
+
+  describe("linePostable in thread.post() and channel.post()", () => {
+    const cases: [string, LinePostableMessage, string, messagingApi.Message][] =
+      [
+        [
+          "text with quoteToken",
+          { quoteToken: "qt-explicit", text: "Replying to this one" },
+          "Replying to this one",
+          {
+            quoteToken: "qt-explicit",
+            text: "Replying to this one",
+            type: "text",
+          },
+        ],
+        [
+          "text with mentions",
+          {
+            mentions: [{ index: 6, length: 6, userId: SENDER_ID }],
+            text: "Hello @Alice, please review",
+          },
+          "Hello @Alice, please review",
+          {
+            substitution: {
+              mention0: {
+                mentionee: { type: "user", userId: SENDER_ID },
+                type: "mention",
+              },
+            },
+            text: "Hello {mention0}, please review",
+            type: "textV2",
+          },
+        ],
+        [
+          "text with emojis",
+          {
+            emojis: [
+              {
+                emojiId: "001",
+                index: 6,
+                productId: "5ac1bfd5040ab15980c9b435",
+              },
+            ],
+            text: "Hello $",
+          },
+          "Hello $",
+          {
+            substitution: {
+              emoji0: {
+                emojiId: "001",
+                productId: "5ac1bfd5040ab15980c9b435",
+                type: "emoji",
+              },
+            },
+            text: "Hello {emoji0}",
+            type: "textV2",
+          },
+        ],
+        [
+          "flex",
+          {
+            flex: {
+              altText: "Order #42",
+              contents: {
+                body: {
+                  contents: [{ text: "Ready", type: "text" }],
+                  layout: "vertical",
+                  type: "box",
+                },
+                type: "bubble",
+              },
+            },
+          },
+          "Order #42",
+          {
+            altText: "Order #42",
+            contents: {
+              body: {
+                contents: [{ text: "Ready", type: "text" }],
+                layout: "vertical",
+                type: "box",
+              },
+              type: "bubble",
+            },
+            type: "flex",
+          },
+        ],
+        [
+          "image",
+          {
+            image: {
+              originalContentUrl: "https://example.com/photo.jpg",
+              previewImageUrl: "https://example.com/preview.jpg",
+            },
+          },
+          "",
+          {
+            originalContentUrl: "https://example.com/photo.jpg",
+            previewImageUrl: "https://example.com/preview.jpg",
+            type: "image",
+          },
+        ],
+        [
+          "video",
+          {
+            video: {
+              originalContentUrl: "https://example.com/clip.mp4",
+              previewImageUrl: "https://example.com/preview.jpg",
+            },
+          },
+          "",
+          {
+            originalContentUrl: "https://example.com/clip.mp4",
+            previewImageUrl: "https://example.com/preview.jpg",
+            type: "video",
+          },
+        ],
+        [
+          "audio",
+          {
+            audio: {
+              duration: 5000,
+              originalContentUrl: "https://example.com/clip.m4a",
+            },
+          },
+          "",
+          {
+            duration: 5000,
+            originalContentUrl: "https://example.com/clip.m4a",
+            type: "audio",
+          },
+        ],
+        [
+          "sticker",
+          { sticker: { packageId: "446", stickerId: "1988" } },
+          "",
+          { packageId: "446", stickerId: "1988", type: "sticker" },
+        ],
+        [
+          "location",
+          {
+            location: {
+              address: "1-3 Kioicho, Chiyoda-ku, Tokyo",
+              latitude: 35.67966,
+              longitude: 139.73669,
+              title: "Tokyo Office",
+            },
+          },
+          "Tokyo Office",
+          {
+            address: "1-3 Kioicho, Chiyoda-ku, Tokyo",
+            latitude: 35.67966,
+            longitude: 139.73669,
+            title: "Tokyo Office",
+            type: "location",
+          },
+        ],
+      ];
+
+    it.each(cases)(
+      "posts %s through thread.post(linePostable(...)) without throwing",
+      async (_label, postable, expectedText, expectedLineMessage) => {
+        const posted: string[] = [];
+        bot.onNewMention(async (thread) => {
+          const sent = await thread.post(linePostable(postable));
+          posted.push(sent.text);
+        });
+        const event = makeGroupTextEvent(`${BOT_MENTION} send`, botMention);
+
+        await postWebhook([event]);
+
+        expect(posted).toStrictEqual([expectedText]);
+        expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [expectedLineMessage],
+          replyToken: event.replyToken,
+        });
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    it("posts a LINE-native sticker through channel.post(linePostable(...))", async () => {
+      await bot.initialize();
+      const threadId = await bot.getAdapter("line").openDM(DM_USER_ID);
+
+      const sent = await bot
+        .channel(threadId)
+        .post(
+          linePostable({ sticker: { packageId: "446", stickerId: "1988" } })
+        );
+
+      expect(sent.id).toBe("sent-1");
+      expect(sent.text).toBe("");
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ packageId: "446", stickerId: "1988", type: "sticker" }],
+        to: DM_USER_ID,
+      });
+      expect(mocks.replyMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  it("posts a Card through thread.post(Card(...)) as a LINE Flex Message", async () => {
+    const posted: string[] = [];
+    bot.onNewMention(async (thread) => {
+      const sent = await thread.post(
+        Card({
+          children: [CardText("Ready for pickup")],
+          title: "Order #42",
+        })
+      );
+      posted.push(sent.id);
+    });
+    const event = makeGroupTextEvent(`${BOT_MENTION} status`, botMention);
+
+    await postWebhook([event]);
+
+    expect(posted).toStrictEqual(["sent-1"]);
+    expect(mocks.replyMessage).toHaveBeenCalledOnce();
+    const [[{ messages, replyToken }]] = mocks.replyMessage.mock.calls;
+    expect(replyToken).toBe(event.replyToken);
+    expect(messages).toMatchObject([
+      {
+        altText: "Order #42\nReady for pickup",
+        contents: { type: "bubble" },
+        type: "flex",
+      },
+    ]);
+    expect(mocks.pushMessage).not.toHaveBeenCalled();
+  });
+
+  describe("direct messages and typing indicator", () => {
+    it.runIf(installedChatIsAtLeast(FIRST_CHAT_VERSION_WITH_DIRECT_MESSAGES))(
+      "routes a 1:1 message to bot.onDirectMessage() and replies with its reply token",
+      async () => {
+        const received: string[] = [];
+        onDirectMessage(async (thread, message) => {
+          received.push(message.text);
+          await thread.post("hi back");
+        });
+        const event = makeDmTextEvent("hello dm");
+
+        const response = await postWebhook([event]);
+
+        expect(response.status).toBe(200);
+        expect(received).toStrictEqual(["hello dm"]);
+        expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+          messages: [{ text: "hi back", type: "text" }],
+          replyToken: event.replyToken,
+        });
+        expect(mocks.pushMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    it("shows LINE's loading animation for thread.startTyping() in a DM", async () => {
+      const posted: string[] = [];
+      bot.onNewMention(async (thread) => {
+        await thread.startTyping();
+        const sent = await thread.post("working on it");
+        posted.push(sent.text);
+      });
+      const event = makeDmTextEvent("please help");
+
+      await postWebhook([event]);
+
+      expect(posted).toStrictEqual(["working on it"]);
+      expect(mocks.showLoadingAnimation).toHaveBeenCalledExactlyOnceWith({
+        chatId: DM_USER_ID,
+        loadingSeconds: 20,
+      });
+      expect(mocks.replyMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "working on it", type: "text" }],
+        replyToken: event.replyToken,
+      });
+    });
   });
 });

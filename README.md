@@ -186,7 +186,7 @@ In groups and rooms, members who have not shared their profile with the channel 
 
 ### Posting LINE-native messages
 
-The Chat SDK's `PostableMessage` type does not know about LINE's extra fields, so wrap LINE-native postables in `linePostable()` when calling `thread.post()`. The helper only narrows the static type. The adapter accepts these shapes at runtime either way.
+The Chat SDK's `PostableMessage` type does not know about LINE's extra fields, and `Chat` expects every posted object to carry a recognized text or card key. Wrap LINE-native postables in `linePostable()` when calling `thread.post()`, `channel.post()`, or `thread.reply()`: it narrows the static type and attaches the fallback `raw` text the Chat SDK expects alongside the LINE-native payload without mutating your object.
 
 LINE caps a text message at 5000 characters, counted in UTF-16 code units the way `String.prototype.length` counts them. The adapter splits longer text into several text messages on paragraph, line, word, or character boundaries, the same way it splits a streamed reply, and sends them five to a request. The first request goes through the Reply API when a reply token is fresh, and a `quoteToken` rides on the first message only. Markdown and AST postables are split after rendering.
 
@@ -733,7 +733,7 @@ These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on t
 | `isDM` | Whether a thread ID names a 1:1 chat. It returns `false` for a thread ID that does not parse. |
 | `sourceIdFrom` | Reads the user, group, or room ID from a webhook event's `source`, or `undefined` when LINE omits it. |
 | `toPlainText` | Converts Markdown to the plain text LINE shows. See [Posting LINE-native messages](#posting-line-native-messages). |
-| `linePostable` | Types a LINE-native postable for `thread.post()` and changes nothing at runtime. See [Posting LINE-native messages](#posting-line-native-messages). |
+| `linePostable` | Prepares a LINE-native postable for `thread.post()`, `channel.post()`, and `thread.reply()` by narrowing its type and attaching the fallback `raw` text the Chat SDK expects alongside the LINE-native payload. See [Posting LINE-native messages](#posting-line-native-messages). |
 | `toLineMessages` | Converts one postable into the LINE message objects the adapter would send. |
 | `buildTextMessage` | Builds a LINE text message, as `textV2` when it carries mentions or emoji. See [Sending mentions](#sending-mentions). |
 | `buildFlexMessage` | Builds a Flex Message from a Chat SDK card. See [Flex Messages](#flex-messages). |

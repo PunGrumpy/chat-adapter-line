@@ -305,13 +305,34 @@ export const validateMulticastRecipients = (userIds: string[]): void => {
   }
 };
 
+const fallbackRawText = (message: Record<string, unknown>): string => {
+  if (typeof message.text === "string") {
+    return message.text;
+  }
+  if (isRecord(message.flex) && typeof message.flex.altText === "string") {
+    return message.flex.altText;
+  }
+  if (
+    isRecord(message.location) &&
+    typeof message.location.title === "string"
+  ) {
+    return message.location.title;
+  }
+  return "";
+};
+
 /**
- * Types a LINE-native postable for `thread.post()`.
+ * Prepares a LINE-native postable for `thread.post()`, `channel.post()`,
+ * and `thread.reply()`.
  *
- * The Chat SDK's `PostableMessage` union does not know about `audio`,
- * `quoteToken`, or `mentions`, so passing one as an object literal fails
- * TypeScript's excess property check. The adapter accepts the wider
- * `LinePostableMessage` at runtime; this helper only narrows the static type.
+ * The Chat SDK's `PostableMessage` union does not know about LINE-native
+ * fields such as `text`, `flex`, `image`, `video`, `audio`, `sticker`,
+ * `location`, `quoteToken`, `mentions`, or `emojis`, and `Chat` expects
+ * every posted object to carry a recognized format key (`raw`, `markdown`,
+ * `ast`, or `card`). This helper both narrows the static type and attaches
+ * a fallback `raw` string on a shallow copy so `thread.post()`,
+ * `channel.post()`, and `thread.reply()` accept LINE-native postables at
+ * runtime without mutating the caller's object.
  *
  * @example
  * ```ts
@@ -320,4 +341,21 @@ export const validateMulticastRecipients = (userIds: string[]): void => {
  */
 export const linePostable = (
   message: LinePostableMessage
-): AdapterPostableMessage => message as AdapterPostableMessage;
+): AdapterPostableMessage => {
+  if (
+    typeof message === "string" ||
+    !isRecord(message) ||
+    isCardElement(message) ||
+    "raw" in message ||
+    "markdown" in message ||
+    "ast" in message ||
+    "card" in message
+  ) {
+    return message as AdapterPostableMessage;
+  }
+
+  return {
+    ...message,
+    raw: fallbackRawText(message),
+  } as AdapterPostableMessage;
+};

@@ -968,7 +968,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
         } else {
           const factory = async (): Promise<Message<LineEvent>> => {
             const message = this.parseMessage(event);
-            await this.rememberQuoteToken(message);
+            await this.storeQuoteToken(
+              message.threadId,
+              message.id,
+              message.quoteToken
+            );
             return message;
           };
 
@@ -1149,23 +1153,31 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     );
   }
 
-  private async rememberQuoteToken(message: LineMessage): Promise<void> {
-    if (!(this.chat && message.quoteToken)) {
+  private async storeQuoteToken(
+    threadId: string,
+    messageId: string,
+    quoteToken: string | undefined
+  ): Promise<void> {
+    if (!(
+      this.chat &&
+      isNonEmptyString(messageId) &&
+      isNonEmptyString(quoteToken)
+    )) {
       return;
     }
     try {
       await this.chat
         .getState()
         .set(
-          quoteTokenKey(message.threadId, message.id),
-          message.quoteToken,
+          quoteTokenKey(threadId, messageId),
+          quoteToken,
           QUOTE_TOKEN_TTL_MS
         );
     } catch (error) {
       this.logger.warn("Failed to store a quote token", {
         error,
-        messageId: message.id,
-        threadId: message.threadId,
+        messageId,
+        threadId,
       });
     }
   }
@@ -1422,6 +1434,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     this.warnOnUnsupportedUploads(message);
 
     const result = await this.sendInBatches(threadId, sourceId, lineMessages);
+    await this.storeQuoteToken(
+      threadId,
+      result.sentMessages?.[0]?.id ?? "",
+      result.sentMessages?.[0]?.quoteToken
+    );
     const sentType = toRawMessageType(lineMessages[0]?.type);
 
     return this.buildRawMessage(result, "", threadId, sentType);
@@ -1657,6 +1674,11 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     const result = await this.sendInBatches(threadId, sourceId, messages);
+    await this.storeQuoteToken(
+      threadId,
+      result.sentMessages?.[0]?.id ?? "",
+      result.sentMessages?.[0]?.quoteToken
+    );
 
     return this.buildRawMessage(result, text, threadId);
   }

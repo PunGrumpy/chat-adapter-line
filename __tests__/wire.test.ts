@@ -637,6 +637,31 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       expect(sent).toMatchObject({ type });
       expect(sent).not.toHaveProperty("quoteToken");
     });
+
+    it("quotes a message the bot pushed, with the quote token LINE returned", async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({
+            sentMessages: [{ id: "bot-msg-1", quoteToken: "bot-qt-1" }],
+          })
+        )
+        .mockResolvedValueOnce(sentMessagesResponse("pushed-2"));
+      await adapter.postMessage(THREAD_ID, "Working...");
+
+      await adapter.reply(THREAD_ID, "bot-msg-1", "Follow-up");
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toMatchObject({
+        body: {
+          messages: [
+            { quoteToken: "bot-qt-1", text: "Follow-up", type: "text" },
+          ],
+          to: USER_ID,
+        },
+        url: "https://api.line.me/v2/bot/message/push",
+      });
+    });
   });
 
   describe("markAsRead", () => {

@@ -2,19 +2,19 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, {
   granularity: "grapheme",
 });
 
+export const segmentGraphemes = (text: string): Intl.Segments =>
+  graphemeSegmenter.segment(text);
+
 export const lastGraphemeBoundary = (text: string, limit: number): number => {
+  if (limit <= 0) {
+    return 0;
+  }
+
   if (text.length <= limit) {
     return text.length;
   }
 
-  let boundary = 0;
-  for (const { index } of graphemeSegmenter.segment(text)) {
-    if (index > limit) {
-      break;
-    }
-    boundary = index;
-  }
-  return boundary;
+  return graphemeSegmenter.segment(text).containing(limit)?.index ?? 0;
 };
 
 export const truncateGraphemes = (

@@ -126,4 +126,37 @@ describe(splitText, () => {
     );
     expect(parts.join(" ")).toBe(text);
   });
+
+  it("splits long space-less Thai text without splitting any grapheme", () => {
+    const text = "สวัสดีครับวันนี้เป็นวันที่ดีมาก".repeat(1200);
+    const parts = splitText(text, 5000);
+
+    expect(text.length).toBeGreaterThan(30_000);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join("")).toBe(text);
+    expect(parts.every((part) => part.length <= 5000)).toBeTruthy();
+    expect(parts.some((part) => LEADING_MARK.test(part))).toBeFalsy();
+  });
+
+  it("falls back to grapheme boundaries when a long unbroken word spans across previous cuts", () => {
+    const accentedWord = `e${COMBINING_ACUTE}`.repeat(15);
+    const parts = splitText(accentedWord, 5);
+
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join("")).toBe(accentedWord);
+    expect(parts.every((part) => part.length <= 5)).toBeTruthy();
+    expect(parts.some((part) => LEADING_MARK.test(part))).toBeFalsy();
+  });
+
+  it("falls back to surrogate boundaries when an unbroken cluster with surrogates spans multiple chunks", () => {
+    const stem = "\u{1D165}";
+    const longCluster = `e${stem.repeat(6)}`;
+    const parts = splitText(longCluster, 5);
+
+    expect(parts).toStrictEqual([
+      `e${stem.repeat(2)}`,
+      stem.repeat(2),
+      stem.repeat(2),
+    ]);
+  });
 });

@@ -2764,25 +2764,68 @@ describe(LineAdapter, () => {
       });
 
       it.each([
-        ["IMF-fixdate", "Sun, 06 Nov 1994 08:50:37 GMT", 60],
-        ["RFC 850", "Sunday, 06-Nov-94 08:50:37 GMT", 60],
-        ["asctime", "Sun Nov  6 08:50:37 1994", 60],
+        ["IMF-fixdate", "Sun, 06 Nov 1994 08:50:37 GMT", NOW, 60],
+        ["RFC 850", "Sunday, 06-Nov-94 08:50:37 GMT", NOW, 60],
+        ["asctime", "Sun Nov  6 08:50:37 1994", NOW, 60],
         [
           "IMF-fixdate a fraction of a second ahead",
           "Sun, 06 Nov 1994 08:49:38 GMT",
+          NOW + 250,
           1,
         ],
-        ["IMF-fixdate in the past", "Sun, 06 Nov 1994 08:48:37 GMT", undefined],
+        [
+          "IMF-fixdate in the past",
+          "Sun, 06 Nov 1994 08:48:37 GMT",
+          NOW,
+          undefined,
+        ],
         [
           "IMF-fixdate equal to now",
           "Sun, 06 Nov 1994 08:49:37 GMT",
+          NOW,
           undefined,
         ],
-        ["a lowercase date", "sun, 06 nov 1994 08:50:37 gmt", undefined],
+        ["a lowercase date", "sun, 06 nov 1994 08:50:37 gmt", NOW, undefined],
+        [
+          "an impossible calendar date (31 Feb)",
+          "Sun, 31 Feb 1995 08:50:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an invalid clock hour (24:00:00)",
+          "Sun, 06 Nov 1994 24:00:00 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an invalid clock second (08:59:60)",
+          "Sun, 06 Nov 1994 08:59:60 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "a 4-digit year under 100",
+          "Sun, 06 Nov 0030 08:50:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an RFC 850 year more than 50 years ahead (resolved to past)",
+          "Sunday, 06-Nov-45 08:50:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an overflowing delay-seconds header",
+          "9".repeat(400),
+          NOW,
+          undefined,
+        ],
       ])(
         "maps a Retry-After in %s form to the seconds left",
-        async (_label, retryAfterHeader, expectedRetryAfter) => {
-          vi.setSystemTime(NOW + 250);
+        async (_label, retryAfterHeader, nowMs, expectedRetryAfter) => {
+          vi.setSystemTime(nowMs);
           mocks.pushMessage.mockRejectedValueOnce(
             makeRateLimitError(retryAfterHeader)
           );

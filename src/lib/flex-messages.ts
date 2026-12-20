@@ -500,42 +500,69 @@ const buildAltText = (card: CardElement, fallbackText?: string): string => {
 };
 
 const serializeFlexJson = (value: unknown): string => {
+  let serialized: string | undefined;
   try {
-    return JSON.stringify(value);
+    serialized = JSON.stringify(value);
   } catch {
     throw new ValidationError(
       "line",
       "flex.contents must be JSON-serializable"
     );
   }
+  if (typeof serialized !== "string") {
+    throw new ValidationError(
+      "line",
+      "flex.contents must be JSON-serializable"
+    );
+  }
+  return serialized;
 };
 
 const jsonByteLength = (value: unknown): number =>
   Buffer.byteLength(serializeFlexJson(value), "utf-8");
 
-/** The deepest run of nested boxes, counting the outermost box as level 1. */
+/** The deepest run of nested boxes, capped at `MAX_BOX_NESTING_DEPTH + 1`. */
 const maxBoxDepth = (node: unknown, depth = 0): number => {
   if (!isRecord(node)) {
     return depth;
   }
-  if (node.type === "bubble") {
-    return Math.max(
-      depth,
-      ...BUBBLE_BLOCK_KEYS.map((key) => maxBoxDepth(node[key], depth))
-    );
+  if (node.type === "video") {
+    return Math.max(depth, maxBoxDepth(node.altContent, 0));
   }
   if (node.type !== "box") {
     return depth;
   }
 
   const level = depth + 1;
-  if (!Array.isArray(node.contents)) {
+  if (level > MAX_BOX_NESTING_DEPTH || !Array.isArray(node.contents)) {
     return level;
   }
-  return Math.max(
-    level,
-    ...node.contents.map((child: unknown) => maxBoxDepth(child, level))
-  );
+
+  let deepest = level;
+  for (const child of node.contents) {
+    const childDepth = maxBoxDepth(child, level);
+    if (childDepth > deepest) {
+      deepest = childDepth;
+    }
+    if (deepest > MAX_BOX_NESTING_DEPTH) {
+      return deepest;
+    }
+  }
+  return deepest;
+};
+
+const bubbleBoxDepth = (bubble: Record<string, unknown>): number => {
+  let deepest = 0;
+  for (const key of BUBBLE_BLOCK_KEYS) {
+    const blockDepth = maxBoxDepth(bubble[key], 0);
+    if (blockDepth > deepest) {
+      deepest = blockDepth;
+    }
+    if (deepest > MAX_BOX_NESTING_DEPTH) {
+      return deepest;
+    }
+  }
+  return deepest;
 };
 
 const validateBubble = (bubble: object): void => {
@@ -546,7 +573,7 @@ const validateBubble = (bubble: object): void => {
     );
   }
 
-  if (maxBoxDepth(bubble) > MAX_BOX_NESTING_DEPTH) {
+  if (isRecord(bubble) && bubbleBoxDepth(bubble) > MAX_BOX_NESTING_DEPTH) {
     throw new ValidationError(
       "line",
       `A Flex bubble must nest at most ${MAX_BOX_NESTING_DEPTH} boxes`

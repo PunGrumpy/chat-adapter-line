@@ -1320,6 +1320,28 @@ describe("Flex Messages Utility", () => {
       ).toThrow(/at most 20 boxes/u);
     });
 
+    it("checks box nesting inside a video hero altContent", () => {
+      const heroBase = {
+        aspectRatio: "16:9",
+        previewUrl: "https://example.com/preview.png",
+        type: "video",
+        url: "https://example.com/video.mp4",
+      };
+
+      expect(() =>
+        nativeFlex({
+          hero: { ...heroBase, altContent: nestedBoxes(20) },
+          type: "bubble",
+        })
+      ).not.toThrow();
+      expect(() =>
+        nativeFlex({
+          hero: { ...heroBase, altContent: nestedBoxes(21) },
+          type: "bubble",
+        })
+      ).toThrow(/at most 20 boxes/u);
+    });
+
     it("rejects contents that cannot be serialized to JSON", () => {
       const body: Record<string, unknown> = {
         layout: "vertical",
@@ -1328,6 +1350,9 @@ describe("Flex Messages Utility", () => {
       body.contents = [body];
 
       expect(() => nativeFlex({ body, type: "bubble" })).toThrow(
+        /JSON-serializable/u
+      );
+      expect(() => nativeFlex({ toJSON: () => {}, type: "bubble" })).toThrow(
         /JSON-serializable/u
       );
     });

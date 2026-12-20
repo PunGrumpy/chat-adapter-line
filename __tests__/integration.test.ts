@@ -338,14 +338,14 @@ const onDirectMessage = (
  */
 type ThreadWithReplies = Thread & {
   reply?: (
-    target: Message,
+    target: string | Message,
     message: AdapterPostableMessage | AsyncIterable<string>
   ) => Promise<unknown>;
 };
 
 const reply = async (
   thread: Thread,
-  target: Message,
+  target: string | Message,
   message: AdapterPostableMessage | AsyncIterable<string>
 ): Promise<unknown> => {
   const replying: ThreadWithReplies = thread;
@@ -977,6 +977,24 @@ describe("LINE adapter inside a real Chat", () => {
         expect(mocks.pushMessage).not.toHaveBeenCalled();
       }
     );
+
+    it.runIf(repliesRun)("quotes a message the bot sent itself", async () => {
+      mocks.replyMessage.mockResolvedValueOnce({
+        sentMessages: [{ id: "bot-msg-1", quoteToken: "bot-qt-1" }],
+      });
+      bot.onNewMention(async (thread) => {
+        const sent = await thread.post("Working...");
+        await reply(thread, sent.id, "Done!");
+      });
+      const event = makeGroupTextEvent(`${BOT_MENTION} hello`, botMention);
+
+      await postWebhook([event]);
+
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ quoteToken: "bot-qt-1", text: "Done!", type: "text" }],
+        to: GROUP_ID,
+      });
+    });
 
     it("quotes from another instance that shares the state adapter", async () => {
       const state = createMemoryState();

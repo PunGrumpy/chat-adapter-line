@@ -4584,6 +4584,79 @@ describe(LineAdapter, () => {
 
       expect(set).not.toHaveBeenCalled();
     });
+
+    const sendWorking = {
+      postMessage: () => adapter.postMessage(threadId, "Working..."),
+      stream: () => adapter.stream(threadId, createSingleChunk("Working...")),
+    };
+
+    it.each(Object.entries(sendWorking))(
+      "quotes a message the bot sent with %s",
+      async (_label, send) => {
+        mocks.pushMessage.mockResolvedValueOnce({
+          sentMessages: [{ id: "bot-1", quoteToken: "bot-qt" }],
+        });
+        const sent = await send();
+
+        await adapter.reply(threadId, sent.id, "follow up");
+
+        expect(mocks.pushMessage).toHaveBeenLastCalledWith({
+          messages: [{ quoteToken: "bot-qt", text: "follow up", type: "text" }],
+          to: "u-123",
+        });
+      }
+    );
+
+    it.each(Object.entries(sendWorking))(
+      "still resolves %s when the sent message's quote token cannot be stored",
+      async (_label, send) => {
+        mocks.pushMessage.mockResolvedValueOnce({
+          sentMessages: [{ id: "bot-1", quoteToken: "bot-qt" }],
+        });
+        vi.spyOn(state, "set").mockRejectedValue(new Error("state down"));
+
+        await expect(send()).resolves.toMatchObject({ id: "bot-1" });
+        expect(logger.warn).toHaveBeenCalledWith(
+          "Failed to store a quote token",
+          expect.objectContaining({ messageId: "bot-1", threadId })
+        );
+      }
+    );
+
+    it.each([
+      [
+        "audio",
+        {
+          audio: {
+            duration: 12_000,
+            originalContentUrl: "https://example.com/a.m4a",
+          },
+        },
+      ],
+      [
+        "a location",
+        {
+          location: {
+            address: "1-3 Kioicho, Chiyoda-ku, Tokyo, 102-8282, Japan",
+            latitude: 35.67966,
+            longitude: 139.73669,
+            title: "my location",
+          },
+        },
+      ],
+    ])(
+      "writes nothing to state when LINE returns no quote token for %s",
+      async (_label, postable) => {
+        mocks.pushMessage.mockResolvedValueOnce({
+          sentMessages: [{ id: "bot-1" }],
+        });
+        const set = vi.spyOn(state, "set");
+
+        await adapter.postMessage(threadId, postable as never);
+
+        expect(set).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe("unsupported uploads", () => {

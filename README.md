@@ -204,9 +204,20 @@ bot.onNewMention(async (thread, message) => {
 });
 ```
 
-LINE issues a quote token for inbound text, image, video, and sticker messages, and accepts one on text and sticker replies. A reply that renders to text or a sticker quotes its target. A card, Flex Message, image, video, audio, or location reply is sent unquoted, because LINE cannot quote from those. A reply to a message the adapter has no token for, such as the bot's own message, is sent unquoted too. None of these throw.
+LINE issues a quote token for inbound text, image, video, and sticker messages, and accepts one on text and sticker replies. A reply that renders to text or a sticker quotes its target. A card, Flex Message, image, video, audio, or location reply is sent unquoted, because LINE cannot quote from those. A reply to a message the adapter has no token for is sent unquoted too. None of these throw.
 
-The adapter keeps each inbound quote token in your state adapter for seven days, keyed by thread and message, so any instance of your bot can quote it. That is one extra state write per quotable inbound message.
+The bot's own messages can be quoted as well. LINE returns a quote token for a text, sticker, image, video, card, or Flex message the bot sends, and the adapter stores it, so `thread.reply()` quotes the bot's message the same way it quotes a user's:
+
+```typescript
+bot.onNewMention(async (thread) => {
+  const sent = await thread.post("Working...");
+  await thread.reply(sent.id, "Done!");
+});
+```
+
+Broadcast and multicast sends return no quote token, so those messages cannot be quoted.
+
+The adapter keeps each quote token in your state adapter for seven days, keyed by thread and message, so any instance of your bot can quote it. That is one extra state write per quotable message, whether a user sent it or the bot did.
 
 Every inbound text, image, video, and sticker message also carries its `quoteToken` itself. Passing it on a text postable is the explicit form, and an explicit `quoteToken` wins over the one `thread.reply()` looks up:
 

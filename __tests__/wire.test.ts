@@ -561,6 +561,78 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
     });
   });
 
+  describe("fetchChannelInfo", () => {
+    it("describes a group from its summary and member count", async () => {
+      const groupId = `C${"2".repeat(32)}`;
+      const channelId = `line:${BOT_USER_ID}:group:${groupId}`;
+      fetchMock.mockImplementation((input) =>
+        Promise.resolve(
+          String(input).endsWith("/members/count")
+            ? jsonResponse({ count: 12 })
+            : jsonResponse({
+                groupId,
+                groupName: "Team Chat",
+                pictureUrl: "https://profile.line-scdn.net/group",
+              })
+        )
+      );
+
+      const info = await adapter.fetchChannelInfo(channelId);
+
+      const requests = await sendRequests();
+      expect(
+        requests
+          .map(({ method, url }) => ({ method, url }))
+          .toSorted((a, b) => a.url.localeCompare(b.url))
+      ).toStrictEqual([
+        {
+          method: "GET",
+          url: `https://api.line.me/v2/bot/group/${groupId}/members/count`,
+        },
+        {
+          method: "GET",
+          url: `https://api.line.me/v2/bot/group/${groupId}/summary`,
+        },
+      ]);
+      for (const request of requests) {
+        expect(request.headers.get("authorization")).toBe(
+          `Bearer ${CHANNEL_ACCESS_TOKEN}`
+        );
+      }
+      expect(info).toStrictEqual({
+        id: channelId,
+        isDM: false,
+        memberCount: 12,
+        metadata: { groupName: "Team Chat" },
+        name: "Team Chat",
+      });
+    });
+
+    it("describes a room from its member count", async () => {
+      const roomId = `R${"3".repeat(32)}`;
+      const channelId = `line:${BOT_USER_ID}:room:${roomId}`;
+      fetchMock.mockResolvedValueOnce(jsonResponse({ count: 5 }));
+
+      const info = await adapter.fetchChannelInfo(channelId);
+
+      const requests = await sendRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        method: "GET",
+        url: `https://api.line.me/v2/bot/room/${roomId}/members/count`,
+      });
+      expect(requests[0]?.headers.get("authorization")).toBe(
+        `Bearer ${CHANNEL_ACCESS_TOKEN}`
+      );
+      expect(info).toStrictEqual({
+        id: channelId,
+        isDM: false,
+        memberCount: 5,
+        metadata: { sourceType: "room" },
+      });
+    });
+  });
+
   describe("reply", () => {
     const media = {
       originalContentUrl: "https://example.com/original.jpg",

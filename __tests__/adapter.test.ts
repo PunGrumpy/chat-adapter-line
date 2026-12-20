@@ -75,8 +75,10 @@ const mocks = vi.hoisted(() => {
     HTTPFetchError,
     broadcastWithHttpInfo: vi.fn<LineBotClient["broadcastWithHttpInfo"]>(),
     getBotInfo: vi.fn<LineBotClient["getBotInfo"]>(),
+    getGroupMemberCount: vi.fn<LineBotClient["getGroupMemberCount"]>(),
     getGroupSummary: vi.fn<LineBotClient["getGroupSummary"]>(),
     getProfile: vi.fn<LineBotClient["getProfile"]>(),
+    getRoomMemberCount: vi.fn<LineBotClient["getRoomMemberCount"]>(),
     markMessagesAsReadByToken:
       vi.fn<LineBotClient["markMessagesAsReadByToken"]>(),
     multicastWithHttpInfo: vi.fn<LineBotClient["multicastWithHttpInfo"]>(),
@@ -90,8 +92,10 @@ vi.mock(import("@line/bot-sdk"), () => {
   class MockLineBotClient {
     broadcastWithHttpInfo = mocks.broadcastWithHttpInfo;
     getBotInfo = mocks.getBotInfo;
+    getGroupMemberCount = mocks.getGroupMemberCount;
     getGroupSummary = mocks.getGroupSummary;
     getProfile = mocks.getProfile;
+    getRoomMemberCount = mocks.getRoomMemberCount;
     markMessagesAsReadByToken = mocks.markMessagesAsReadByToken;
     multicastWithHttpInfo = mocks.multicastWithHttpInfo;
     pushMessage = mocks.pushMessage;
@@ -3858,6 +3862,225 @@ describe(LineAdapter, () => {
       await adapter.fetchThread("line:bot-123:user:u-0");
 
       expect(mocks.getProfile).toHaveBeenCalledTimes(500);
+    });
+  });
+
+  describe("fetchChannelInfo", () => {
+    const USER_CHANNEL = "line:bot-123:user:u-123";
+    const GROUP_CHANNEL = "line:bot-123:group:g-123";
+    const ROOM_CHANNEL = "line:bot-123:room:r-123";
+
+    let logger: {
+      debug: Mock<Logger["debug"]>;
+      error: Mock<Logger["error"]>;
+      info: Mock<Logger["info"]>;
+      warn: Mock<Logger["warn"]>;
+    };
+
+    beforeEach(async () => {
+      logger = {
+        debug: vi.fn<Logger["debug"]>(),
+        error: vi.fn<Logger["error"]>(),
+        info: vi.fn<Logger["info"]>(),
+        warn: vi.fn<Logger["warn"]>(),
+      };
+      await adapter.initialize({
+        getLogger: vi.fn<() => Partial<Logger>>(() => logger),
+      } as never);
+    });
+
+    it("names a 1:1 chat after the user's display name", async () => {
+      mocks.getProfile.mockResolvedValueOnce({
+        displayName: "John Doe",
+        userId: "u-123",
+      });
+
+      const info = await adapter.fetchChannelInfo(USER_CHANNEL);
+
+      expect(mocks.getProfile).toHaveBeenCalledExactlyOnceWith("u-123");
+      expect(info).toStrictEqual({
+        id: USER_CHANNEL,
+        isDM: true,
+        metadata: { displayName: "John Doe" },
+        name: "John Doe",
+      });
+    });
+
+    it.each([
+      {
+        error: () => makeLineError(404, { message: "Not found" }),
+        kind: "a 404",
+        logged: false,
+      },
+      {
+        error: () => makeLineError(500, { message: "boom" }),
+        kind: "a 500",
+        logged: true,
+      },
+      {
+        error: () => new TypeError("fetch failed"),
+        kind: "a network error",
+        logged: true,
+      },
+    ])(
+      "describes a 1:1 chat without a name after $kind",
+      async ({ error, logged }) => {
+        mocks.getProfile.mockRejectedValueOnce(error());
+
+        const info = await adapter.fetchChannelInfo(USER_CHANNEL);
+
+        expect(info).toStrictEqual({
+          id: USER_CHANNEL,
+          isDM: true,
+          metadata: {},
+        });
+        expect(logger.debug).toHaveBeenCalledTimes(logged ? 1 : 0);
+      }
+    );
+
+    it("rethrows a 429 from the profile lookup", async () => {
+      mocks.getProfile.mockRejectedValueOnce(makeRateLimitError(5));
+
+      await expect(
+        adapter.fetchChannelInfo(USER_CHANNEL)
+      ).rejects.toBeInstanceOf(AdapterRateLimitError);
+    });
+
+    it("describes a group with its name and member count", async () => {
+      mocks.getGroupSummary.mockResolvedValueOnce({
+        groupId: "g-123",
+        groupName: "My Group",
+      });
+      mocks.getGroupMemberCount.mockResolvedValueOnce({ count: 7 });
+
+      const info = await adapter.fetchChannelInfo(GROUP_CHANNEL);
+
+      expect(mocks.getGroupSummary).toHaveBeenCalledExactlyOnceWith("g-123");
+      expect(mocks.getGroupMemberCount).toHaveBeenCalledExactlyOnceWith(
+        "g-123"
+      );
+      expect(info).toStrictEqual({
+        id: GROUP_CHANNEL,
+        isDM: false,
+        memberCount: 7,
+        metadata: { groupName: "My Group" },
+        name: "My Group",
+      });
+    });
+
+    it("keeps the group name when the member count lookup fails", async () => {
+      mocks.getGroupSummary.mockResolvedValueOnce({
+        groupId: "g-123",
+        groupName: "My Group",
+      });
+      mocks.getGroupMemberCount.mockRejectedValueOnce(
+        makeLineError(500, { message: "boom" })
+      );
+
+      const info = await adapter.fetchChannelInfo(GROUP_CHANNEL);
+
+      expect(info).toStrictEqual({
+        id: GROUP_CHANNEL,
+        isDM: false,
+        metadata: { groupName: "My Group" },
+        name: "My Group",
+      });
+      expect(logger.debug).toHaveBeenCalledExactlyOnceWith(
+        "Failed to fetch the LINE group member count for a channel",
+        expect.objectContaining({ channelId: GROUP_CHANNEL })
+      );
+    });
+
+    it("keeps the member count when the group summary lookup fails", async () => {
+      mocks.getGroupSummary.mockRejectedValueOnce(
+        makeLineError(404, { message: "Not found" })
+      );
+      mocks.getGroupMemberCount.mockResolvedValueOnce({ count: 3 });
+
+      const info = await adapter.fetchChannelInfo(GROUP_CHANNEL);
+
+      expect(info).toStrictEqual({
+        id: GROUP_CHANNEL,
+        isDM: false,
+        memberCount: 3,
+        metadata: {},
+      });
+      expect(logger.debug).not.toHaveBeenCalled();
+    });
+
+    it.each(["getGroupSummary", "getGroupMemberCount"] as const)(
+      "rethrows a 429 from %s",
+      async (failing) => {
+        mocks.getGroupSummary.mockResolvedValueOnce({
+          groupId: "g-123",
+          groupName: "My Group",
+        });
+        mocks.getGroupMemberCount.mockResolvedValueOnce({ count: 7 });
+        mocks[failing].mockReset();
+        mocks[failing].mockRejectedValueOnce(makeRateLimitError(5));
+
+        await expect(
+          adapter.fetchChannelInfo(GROUP_CHANNEL)
+        ).rejects.toBeInstanceOf(AdapterRateLimitError);
+      }
+    );
+
+    it("describes a room with its member count", async () => {
+      mocks.getRoomMemberCount.mockResolvedValueOnce({ count: 4 });
+
+      const info = await adapter.fetchChannelInfo(ROOM_CHANNEL);
+
+      expect(mocks.getRoomMemberCount).toHaveBeenCalledExactlyOnceWith("r-123");
+      expect(info).toStrictEqual({
+        id: ROOM_CHANNEL,
+        isDM: false,
+        memberCount: 4,
+        metadata: { sourceType: "room" },
+      });
+    });
+
+    it("describes a room without a member count when the lookup fails", async () => {
+      mocks.getRoomMemberCount.mockRejectedValueOnce(
+        new TypeError("fetch failed")
+      );
+
+      const info = await adapter.fetchChannelInfo(ROOM_CHANNEL);
+
+      expect(info).toStrictEqual({
+        id: ROOM_CHANNEL,
+        isDM: false,
+        metadata: { sourceType: "room" },
+      });
+      expect(logger.debug).toHaveBeenCalledExactlyOnceWith(
+        "Failed to fetch the LINE room member count for a channel",
+        expect.objectContaining({ channelId: ROOM_CHANNEL })
+      );
+    });
+
+    it("rethrows a 429 from the room member count lookup", async () => {
+      mocks.getRoomMemberCount.mockRejectedValueOnce(makeRateLimitError(5));
+
+      await expect(
+        adapter.fetchChannelInfo(ROOM_CHANNEL)
+      ).rejects.toBeInstanceOf(AdapterRateLimitError);
+    });
+
+    it("does not cache the result", async () => {
+      mocks.getRoomMemberCount
+        .mockResolvedValueOnce({ count: 4 })
+        .mockResolvedValueOnce({ count: 5 });
+
+      const first = await adapter.fetchChannelInfo(ROOM_CHANNEL);
+      const second = await adapter.fetchChannelInfo(ROOM_CHANNEL);
+
+      expect([first.memberCount, second.memberCount]).toStrictEqual([4, 5]);
+    });
+
+    it("rejects an ID that is not a LINE channel ID", async () => {
+      await expect(adapter.fetchChannelInfo("slack:C123")).rejects.toThrow(
+        ValidationError
+      );
+      expect(mocks.getProfile).not.toHaveBeenCalled();
     });
   });
 

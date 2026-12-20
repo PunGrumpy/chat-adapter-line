@@ -1388,9 +1388,10 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
   /**
    * Sends `message` as a native LINE quote of `messageId` when LINE allows it:
-   * the target is an inbound text, image, video, or sticker message the
-   * adapter has seen, and `message` renders to text or a sticker. Anything
-   * else goes out unquoted.
+   * the target is an inbound message (text, image, video, or sticker) or a
+   * bot-sent message (text, sticker, image, video, card, or Flex) whose quote
+   * token the adapter stored, and `message` renders to text or a sticker.
+   * Anything else goes out unquoted.
    */
   async reply(
     threadId: string,

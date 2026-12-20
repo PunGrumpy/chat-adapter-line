@@ -30,6 +30,50 @@ const footerAction = (
   return contents.footer.contents[0]?.action;
 };
 
+const MAX_BUBBLE_BYTES = 30 * 1024;
+
+const jsonBytes = (value: unknown): number =>
+  Buffer.byteLength(JSON.stringify(value), "utf-8");
+
+const nativeFlex = (contents: unknown): messagingApi.FlexMessage =>
+  buildNativeFlexMessage({ altText: "Flex", contents });
+
+const textBubble = (text: string) => ({
+  body: {
+    contents: [{ text, type: "text" }],
+    layout: "vertical",
+    type: "box",
+  },
+  type: "bubble",
+});
+
+const carouselOf = (item: unknown, count: number) => ({
+  contents: Array.from({ length: count }, () => item),
+  type: "carousel",
+});
+
+const nestedBubble = (depth: number) => ({
+  body: nestedBoxes(depth),
+  type: "bubble",
+});
+
+const textCard = (content: string): CardElement => ({
+  children: [{ content, type: "text" }],
+  type: "card",
+});
+
+const nestedBoxes = (depth: number): Record<string, unknown> => {
+  let box: Record<string, unknown> = {
+    contents: [{ text: "Deep", type: "text" }],
+    layout: "vertical",
+    type: "box",
+  };
+  for (let level = 1; level < depth; level += 1) {
+    box = { contents: [box], layout: "vertical", type: "box" };
+  }
+  return box;
+};
+
 const bubbleOf = (card: CardElement): messagingApi.FlexBubble => {
   const { contents } = buildFlexMessage(card);
   if (contents.type !== "bubble") {
@@ -1195,6 +1239,138 @@ describe("Flex Messages Utility", () => {
     it("rejects a flex payload that is not an object", () => {
       expect(() => buildNativeFlexMessage("bubble")).toThrow(ValidationError);
       expect(() => buildNativeFlexMessage(null)).toThrow(ValidationError);
+    });
+
+    it("rejects a carousel with no bubbles", () => {
+      expect(() => nativeFlex({ contents: [], type: "carousel" })).toThrow(
+        /1 to 12 bubbles/u
+      );
+      expect(() => nativeFlex({ type: "carousel" })).toThrow(
+        /1 to 12 bubbles/u
+      );
+    });
+
+    it("accepts 12 carousel bubbles and rejects 13", () => {
+      expect(() => nativeFlex(carouselOf(bubble, 12))).not.toThrow();
+      expect(() => nativeFlex(carouselOf(bubble, 13))).toThrow(
+        /1 to 12 bubbles/u
+      );
+    });
+
+    it("rejects a carousel item that is not a bubble", () => {
+      expect(() =>
+        nativeFlex({
+          contents: [bubble, { layout: "vertical", type: "box" }],
+          type: "carousel",
+        })
+      ).toThrow(/type "bubble"/u);
+      expect(() =>
+        nativeFlex({ contents: [bubble, "bubble"], type: "carousel" })
+      ).toThrow(/type "bubble"/u);
+    });
+
+    it("accepts a bubble of exactly 30 KB and rejects one byte more", () => {
+      const padding = MAX_BUBBLE_BYTES - jsonBytes(textBubble(""));
+
+      expect(jsonBytes(textBubble("a".repeat(padding)))).toBe(MAX_BUBBLE_BYTES);
+      expect(() => nativeFlex(textBubble("a".repeat(padding)))).not.toThrow();
+      expect(() => nativeFlex(textBubble("a".repeat(padding + 1)))).toThrow(
+        /30 KB/u
+      );
+    });
+
+    it("measures bubble size in UTF-8 bytes, not characters", () => {
+      const thai = textBubble("ก".repeat(10_400));
+      const japanese = textBubble("日".repeat(10_400));
+
+      expect(JSON.stringify(thai).length).toBeLessThan(MAX_BUBBLE_BYTES);
+      expect(() => nativeFlex(thai)).toThrow(/30 KB/u);
+      expect(() => nativeFlex(japanese)).toThrow(/30 KB/u);
+      expect(() => nativeFlex(textBubble("ก".repeat(10_000)))).not.toThrow();
+    });
+
+    it("rejects a carousel over 50 KB even when each bubble fits", () => {
+      const large = textBubble("a".repeat(26 * 1024));
+
+      expect(() =>
+        nativeFlex({ contents: [large, large], type: "carousel" })
+      ).toThrow(/50 KB/u);
+      expect(() =>
+        nativeFlex({ contents: [large, bubble], type: "carousel" })
+      ).not.toThrow();
+    });
+
+    it("rejects an oversized bubble inside a carousel", () => {
+      expect(() =>
+        nativeFlex({
+          contents: [textBubble("a".repeat(31 * 1024))],
+          type: "carousel",
+        })
+      ).toThrow(/30 KB/u);
+    });
+
+    it("accepts 20 nested boxes and rejects 21", () => {
+      expect(() => nativeFlex(nestedBubble(20))).not.toThrow();
+      expect(() => nativeFlex(nestedBubble(21))).toThrow(/at most 20 boxes/u);
+      expect(() =>
+        nativeFlex({
+          contents: [bubble, { footer: nestedBoxes(21), type: "bubble" }],
+          type: "carousel",
+        })
+      ).toThrow(/at most 20 boxes/u);
+    });
+
+    it("checks box nesting inside a video hero altContent", () => {
+      const heroBase = {
+        aspectRatio: "16:9",
+        previewUrl: "https://example.com/preview.png",
+        type: "video",
+        url: "https://example.com/video.mp4",
+      };
+
+      expect(() =>
+        nativeFlex({
+          hero: { ...heroBase, altContent: nestedBoxes(20) },
+          type: "bubble",
+        })
+      ).not.toThrow();
+      expect(() =>
+        nativeFlex({
+          hero: { ...heroBase, altContent: nestedBoxes(21) },
+          type: "bubble",
+        })
+      ).toThrow(/at most 20 boxes/u);
+    });
+
+    it("rejects contents that cannot be serialized to JSON", () => {
+      const body: Record<string, unknown> = {
+        layout: "vertical",
+        type: "box",
+      };
+      body.contents = [body];
+
+      expect(() => nativeFlex({ body, type: "bubble" })).toThrow(
+        /JSON-serializable/u
+      );
+      expect(() => nativeFlex({ toJSON: () => {}, type: "bubble" })).toThrow(
+        /JSON-serializable/u
+      );
+    });
+  });
+
+  describe("buildFlexMessage container limits", () => {
+    it("accepts a card bubble of exactly 30 KB and rejects one byte more", () => {
+      // An empty text child renders as "Empty Card", so the baseline holds one character.
+      const padding =
+        MAX_BUBBLE_BYTES -
+        jsonBytes(buildFlexMessage(textCard("a")).contents) +
+        1;
+      const fits = textCard("a".repeat(padding));
+
+      expect(jsonBytes(buildFlexMessage(fits).contents)).toBe(MAX_BUBBLE_BYTES);
+      expect(() => buildFlexMessage(textCard("a".repeat(padding + 1)))).toThrow(
+        ValidationError
+      );
     });
   });
 });

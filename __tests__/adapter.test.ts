@@ -2501,7 +2501,7 @@ describe(LineAdapter, () => {
 
     it("replies with a flex postable when a reply token is available", async () => {
       await seedReplyToken(adapter, { replyToken: "fresh-reply-token" });
-      const contents = { contents: [], type: "carousel" };
+      const contents = { contents: [{ type: "bubble" }], type: "carousel" };
 
       const result = await adapter.postMessage("line:bot-123:user:u-123", {
         flex: { altText: "Carousel", contents },

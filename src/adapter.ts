@@ -1,5 +1,6 @@
 /* eslint-disable class-methods-use-this */
 import crypto from "node:crypto";
+import { once } from "node:events";
 
 import {
   AdapterError,
@@ -453,9 +454,104 @@ interface StreamedText {
   markdown: string;
 }
 
-const readStreamText = async (
-  textStream: AsyncIterable<string | StreamChunk>
+/**
+ * `chat` added `signal` to `StreamOptions` after 4.17.0, the oldest version
+ * this adapter supports, so it is declared here as well.
+ */
+type LineStreamOptions = StreamOptions & { signal?: AbortSignal };
+
+const STREAM_DONE: IteratorReturnResult<undefined> = {
+  done: true,
+  value: undefined,
+};
+
+const ignoreRejection = (): null => null;
+
+const waitForAbort = async (
+  signal: AbortSignal,
+  stopWaiting: AbortSignal
+): Promise<IteratorReturnResult<undefined>> => {
+  try {
+    await once(signal, "abort", { signal: stopWaiting });
+  } catch {
+    // `stopWaiting` fired: the read ended first and the result goes unread.
+  }
+  return STREAM_DONE;
+};
+
+const closeIterator = (source: AsyncIterator<string | StreamChunk>): void => {
+  try {
+    void Promise.resolve(source.return?.()).catch(ignoreRejection);
+  } catch {
+    // Ignore synchronous cleanup errors so partial output or the stream error is preserved.
+  }
+};
+
+/**
+ * Reads like `chat`'s own `takeUntilAborted`: an abort ends the read at once,
+ * even while the source is stalled on a chunk that may never come.
+ */
+const readStreamTextUntilAborted = async (
+  textStream: AsyncIterable<string | StreamChunk>,
+  signal: AbortSignal
 ): Promise<StreamedText> => {
+  let markdown = "";
+  if (signal.aborted) {
+    return { markdown };
+  }
+
+  const source = textStream[Symbol.asyncIterator]();
+  const stopWaiting = new AbortController();
+  const aborted = waitForAbort(signal, stopWaiting.signal);
+  let completed = false;
+  const chunks: AsyncIterable<string | StreamChunk> = {
+    [Symbol.asyncIterator]: () => ({
+      next: async () => {
+        if (signal.aborted) {
+          return STREAM_DONE;
+        }
+        const next = source.next();
+        // A chunk that fails after the abort won the race has nobody to read it.
+        next.catch(ignoreRejection);
+        const result = await Promise.race([next, aborted]);
+        if (signal.aborted) {
+          return STREAM_DONE;
+        }
+        if (result.done) {
+          completed = true;
+        }
+        return result;
+      },
+    }),
+  };
+
+  try {
+    for await (const chunk of chunks) {
+      markdown += extractStreamText(chunk);
+    }
+  } catch (error) {
+    if (signal.aborted) {
+      return { markdown };
+    }
+    return { failure: { error }, markdown };
+  } finally {
+    stopWaiting.abort();
+    if (!completed) {
+      // A stalled source may never settle `return()`, so it is not awaited.
+      closeIterator(source);
+    }
+  }
+  return { markdown };
+};
+
+const readStreamText = async (
+  textStream: AsyncIterable<string | StreamChunk>,
+  signal?: AbortSignal
+): Promise<StreamedText> => {
+  if (signal !== undefined) {
+    return readStreamTextUntilAborted(textStream, signal);
+  }
+
   let markdown = "";
   try {
     for await (const chunk of textStream) {
@@ -1368,18 +1464,21 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
    * one is fresh, so a typical reply costs no message quota. In a 1:1 chat,
    * LINE's loading animation shows until the stream ends. If the stream
    * fails partway, the adapter sends the text it has collected and then
-   * rethrows the stream's error.
+   * rethrows the stream's error. When `options.signal` aborts, the adapter
+   * stops reading and sends the text it has so far, or nothing if there is
+   * none.
    */
   async stream(
     threadId: string,
     textStream: AsyncIterable<string | StreamChunk>,
-    _options?: StreamOptions
+    options?: LineStreamOptions
   ): Promise<RawMessage<LineEvent>> {
     const { sourceId } = this.decodeThreadId(threadId);
 
     const { failure, markdown } = await this.collectStream(
       threadId,
-      textStream
+      textStream,
+      options?.signal
     );
 
     const text = this.converter.fromMarkdown(markdown);
@@ -1423,10 +1522,15 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
   private async collectStream(
     threadId: string,
-    textStream: AsyncIterable<string | StreamChunk>
+    textStream: AsyncIterable<string | StreamChunk>,
+    signal?: AbortSignal
   ): Promise<StreamedText> {
+    if (signal?.aborted) {
+      return { markdown: "" };
+    }
+
     if (!this.isDM(threadId)) {
-      return readStreamText(textStream);
+      return readStreamText(textStream, signal);
     }
 
     await this.startTyping(threadId);
@@ -1435,7 +1539,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }, LOADING_ANIMATION_CHECK_MS);
 
     try {
-      return await readStreamText(textStream);
+      return await readStreamText(textStream, signal);
     } finally {
       clearInterval(timer);
     }

@@ -16,6 +16,7 @@ import type {
   Adapter,
   Attachment,
   Author,
+  ChannelInfo,
   ChatInstance,
   EmojiValue,
   FetchOptions,
@@ -1938,6 +1939,81 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
           metadata: {},
         },
       };
+    }
+  }
+
+  /**
+   * Describes a LINE 1:1 chat, group, or room. A 1:1 chat takes the user's
+   * display name and a group its group name; LINE gives a room no name.
+   * Member counts come straight from LINE, which leaves the bot itself out of
+   * them. A lookup LINE refuses or fails leaves its fields out rather than
+   * throwing, except a rate limit, which is rethrown. The result is not
+   * cached, because member counts change as people join and leave.
+   */
+  async fetchChannelInfo(channelId: string): Promise<ChannelInfo> {
+    const { sourceId, sourceType } = this.decodeThreadId(channelId);
+
+    if (sourceType === "user") {
+      const profile = await this.lookupChannelDetail(channelId, "profile", () =>
+        this.client.getProfile(sourceId)
+      );
+      return {
+        id: channelId,
+        isDM: true,
+        metadata: profile ? { displayName: profile.displayName } : {},
+        ...(profile ? { name: profile.displayName } : {}),
+      };
+    }
+
+    if (sourceType === "group") {
+      const [summary, members] = await Promise.all([
+        this.lookupChannelDetail(channelId, "group summary", () =>
+          this.client.getGroupSummary(sourceId)
+        ),
+        this.lookupChannelDetail(channelId, "group member count", () =>
+          this.client.getGroupMemberCount(sourceId)
+        ),
+      ]);
+      return {
+        id: channelId,
+        isDM: false,
+        ...(members ? { memberCount: members.count } : {}),
+        metadata: summary ? { groupName: summary.groupName } : {},
+        ...(summary ? { name: summary.groupName } : {}),
+      };
+    }
+
+    const members = await this.lookupChannelDetail(
+      channelId,
+      "room member count",
+      () => this.client.getRoomMemberCount(sourceId)
+    );
+    return {
+      id: channelId,
+      isDM: false,
+      ...(members ? { memberCount: members.count } : {}),
+      metadata: { sourceType: "room" },
+    };
+  }
+
+  private async lookupChannelDetail<T>(
+    channelId: string,
+    detail: string,
+    fn: () => Promise<T>
+  ): Promise<T | undefined> {
+    try {
+      return await this.callLine(fn);
+    } catch (error) {
+      if (error instanceof AdapterRateLimitError) {
+        throw error;
+      }
+      if (!(error instanceof ResourceNotFoundError)) {
+        this.logger.debug(`Failed to fetch the LINE ${detail} for a channel`, {
+          channelId,
+          error,
+        });
+      }
+      return undefined;
     }
   }
 

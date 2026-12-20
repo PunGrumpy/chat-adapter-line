@@ -724,6 +724,7 @@ These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on t
 | `openDM` | Returns the thread ID of the 1:1 chat with a LINE user. See [Messaging a user first](#messaging-a-user-first). |
 | `getUser` | Returns a user's LINE profile, or `null` when LINE will not share it. See [Looking up a user](#looking-up-a-user). |
 | `fetchThread` | Returns thread info with the user's display name or the group's name, cached for five minutes. |
+| `fetchChannelInfo` | Backs `channel.fetchMetadata()`. A 1:1 chat gets the user's display name, a group its name and member count, and a room its member count. LINE's member count leaves out the bot. A failed lookup leaves its fields out, a 429 is rethrown, and nothing is cached. |
 | `fetchMessages` | Returns no messages, because LINE has no history API. See [What LINE cannot do](#what-line-cannot-do). |
 | `editMessage` / `deleteMessage` / `addReaction` / `removeReaction` | Reject with `NotImplementedError`. See [What LINE cannot do](#what-line-cannot-do). |
 | `rehydrateAttachment` | Gives a queued message's media attachment its `fetchData()` back. See [Bursts of messages](#bursts-of-messages). |

@@ -3142,6 +3142,58 @@ describe(LineAdapter, () => {
       expect(result.id).toBe("");
     });
 
+    it("keeps partial text when iterator.return() throws synchronously on abort", async () => {
+      const { close, stream } = createStalledChunks("saved text");
+      close.mockImplementation(() => {
+        throw new Error("sync close failure");
+      });
+      const controller = new AbortController();
+
+      const sent = adapter.stream("line:bot-123:group:g-123", stream, {
+        signal: controller.signal,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      controller.abort();
+      const result = await sent;
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(result.id).toBe("sent-1");
+      expect(mocks.pushMessage).toHaveBeenCalledExactlyOnceWith({
+        messages: [{ text: "saved text", type: "text" }],
+        to: "g-123",
+      });
+    });
+
+    it("does not call iterator.return() when a stream finishes naturally with a signal", async () => {
+      const close = vi.fn<() => Promise<IteratorReturnResult<undefined>>>(() =>
+        Promise.resolve({ done: true as const, value: undefined })
+      );
+      let index = 0;
+      const values = ["done"];
+      const stream: AsyncIterable<string> = {
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            if (index < values.length) {
+              const value = values[index];
+              index += 1;
+              return Promise.resolve({ done: false as const, value });
+            }
+            return Promise.resolve({ done: true as const, value: undefined });
+          },
+          return: close,
+        }),
+      };
+
+      const controller = new AbortController();
+      const result = await adapter.stream("line:bot-123:group:g-123", stream, {
+        signal: controller.signal,
+      });
+
+      expect(result.id).toBe("sent-1");
+      expect(close).not.toHaveBeenCalled();
+    });
+
     it("sends nothing when a stream fails before producing any text", async () => {
       const failure = new Error("model stream broke");
 

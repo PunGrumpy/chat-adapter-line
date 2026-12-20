@@ -479,6 +479,14 @@ const waitForAbort = async (
   return STREAM_DONE;
 };
 
+const closeIterator = (source: AsyncIterator<string | StreamChunk>): void => {
+  try {
+    void Promise.resolve(source.return?.()).catch(ignoreRejection);
+  } catch {
+    // Ignore synchronous cleanup errors so partial output or the stream error is preserved.
+  }
+};
+
 /**
  * Reads like `chat`'s own `takeUntilAborted`: an abort ends the read at once,
  * even while the source is stalled on a chunk that may never come.
@@ -495,6 +503,7 @@ const readStreamTextUntilAborted = async (
   const source = textStream[Symbol.asyncIterator]();
   const stopWaiting = new AbortController();
   const aborted = waitForAbort(signal, stopWaiting.signal);
+  let completed = false;
   const chunks: AsyncIterable<string | StreamChunk> = {
     [Symbol.asyncIterator]: () => ({
       next: async () => {
@@ -505,7 +514,13 @@ const readStreamTextUntilAborted = async (
         // A chunk that fails after the abort won the race has nobody to read it.
         next.catch(ignoreRejection);
         const result = await Promise.race([next, aborted]);
-        return signal.aborted ? STREAM_DONE : result;
+        if (signal.aborted) {
+          return STREAM_DONE;
+        }
+        if (result.done) {
+          completed = true;
+        }
+        return result;
       },
     }),
   };
@@ -521,8 +536,10 @@ const readStreamTextUntilAborted = async (
     return { failure: { error }, markdown };
   } finally {
     stopWaiting.abort();
-    // A stalled source may never settle `return()`, so it is not awaited.
-    void source.return?.().catch(ignoreRejection);
+    if (!completed) {
+      // A stalled source may never settle `return()`, so it is not awaited.
+      closeIterator(source);
+    }
   }
   return { markdown };
 };

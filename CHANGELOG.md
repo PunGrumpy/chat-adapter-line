@@ -1,5 +1,14 @@
 # chat-adapter-line
 
+## 0.1.11
+
+### Patch Changes
+
+- 39b61d6: Skip storing reply tokens from redelivered and standby lifecycle events, tighten webhook envelope and event payload guards (including non-finite timestamps and empty reply tokens), and reject empty `channelId` values in `decodeThreadId`.
+- 9deb4a2: Attach a fallback `raw` field in `linePostable()` so LINE-native postables work in `thread.post()`, `channel.post()`, and `thread.reply()` without throwing `Invalid PostableMessage format`
+- 4b5a7b1: Cancel the underlying HTTP stream on oversized or still-preparing (`202`) inbound media downloads instead of destroying only the SDK's `Readable` wrapper, and require HTTPS URLs on inbound external `contentProvider` metadata.
+- c65a31e: Stop caching transient `fetchThread` failures for 5 minutes (only cache `ResourceNotFoundError` fallbacks), prune expired thread queues before evicting live entries in `ReplyTokenStore`, and send message batches iteratively.
+
 ## 0.1.10
 
 ### Patch Changes

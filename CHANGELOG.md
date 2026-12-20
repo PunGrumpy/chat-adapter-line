@@ -1,5 +1,17 @@
 # chat-adapter-line
 
+## 0.1.12
+
+### Patch Changes
+
+- bde8a4b: Implement `fetchChannelInfo()` so `channel.fetchMetadata()` returns the user's display name for a 1:1 chat, the name and member count for a group, and the member count for a room
+- 2e8b9d4: Validate LINE's Flex container limits before sending: a bubble of at most 30 KB of UTF-8 JSON, a carousel of 1 to 12 bubbles and at most 50 KB, and at most 20 nested boxes. `buildFlexMessage()` and `buildNativeFlexMessage()` now throw a `ValidationError` instead of letting LINE reject the message, including for `flex.contents` that cannot be serialized to JSON.
+- eaafe5c: Tighten the outbound contract: `broadcastMessages()` and `multicastMessages()` now reject a `quoteToken` with a `ValidationError`, since LINE only quotes on reply and push. Sends now log a warning when `attachments` or `files` are dropped, including on broadcast and multicast. A 429's `Retry-After` is read as RFC 9110 delay-seconds or an HTTP-date, and zero, negative, past, or malformed values leave `retryAfter` undefined. `postMessage()` reports the sent message's real type in `raw.message.type` (`image`, `video`, `audio`, `location`, `sticker`, or `text`).
+- c08e340: Store the quote token LINE returns for a message the bot sends, through `postMessage()` or `stream()`, so `thread.reply()` can natively quote the bot's own messages as well as users'. A failed state write logs a warning and never fails the send.
+- ada6020: Use `Intl.Segmenter.Segments.containing()` with an offset cursor so `splitText()` and `lastGraphemeBoundary()` run in O(N) time instead of O(N²)
+- fb284a3: Honor `StreamOptions.signal` in `stream()`: an abort stops reading the stream at once, even while it is stalled, closes the source, ends the loading animation, and sends the text collected so far, or nothing if there is none.
+- f0ecdd9: Export `LineUserInfo`, validate `userId` in `getUser()`, and log non-404 `fetchThread()` lookup errors at debug level
+
 ## 0.1.11
 
 ### Patch Changes

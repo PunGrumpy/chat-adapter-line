@@ -29,7 +29,7 @@ import type { LineAdapterConfig, LineEvent } from "../src/types.js";
 const CHANNEL_ACCESS_TOKEN = "test-token";
 const CHANNEL_SECRET = "test-secret";
 const BOT_USER_ID = "Ubot";
-const USER_ID = "U1";
+const USER_ID = `U${"1".repeat(32)}`;
 const THREAD_ID = `line:${BOT_USER_ID}:user:${USER_ID}`;
 const REPLY_TOKEN = "reply-token-1";
 const RETRY_KEY = "123e4567-e89b-12d3-a456-426614174000";

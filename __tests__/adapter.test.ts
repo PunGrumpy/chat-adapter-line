@@ -305,13 +305,11 @@ const makeReplyTokenError = (): Error =>
   });
 
 const makeRateLimitError = (
-  retryAfterSeconds?: number,
+  retryAfter?: number | string,
   reason?: string
 ): Error => {
   const headers = new Headers(
-    retryAfterSeconds === undefined
-      ? undefined
-      : { "retry-after": String(retryAfterSeconds) }
+    retryAfter === undefined ? undefined : { "retry-after": String(retryAfter) }
   );
   return new mocks.HTTPFetchError("429 - Too Many Requests", {
     body: reason === undefined ? "" : JSON.stringify({ message: reason }),
@@ -2726,6 +2724,124 @@ describe(LineAdapter, () => {
       }
     );
 
+    it.each([
+      ["zero seconds", "0"],
+      ["negative seconds", "-5"],
+      ["a number with trailing text", "10abc"],
+      ["a blank value", "   "],
+      ["a non-date string", "soon"],
+    ])("ignores a Retry-After of %s", async (_label, retryAfterHeader) => {
+      mocks.pushMessage.mockRejectedValueOnce(
+        makeRateLimitError(retryAfterHeader)
+      );
+
+      const rejection: unknown = await adapter
+        .postMessage("line:bot-123:user:u-123", "Hello")
+        .catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(AdapterRateLimitError);
+      expect((rejection as AdapterRateLimitError).retryAfter).toBeUndefined();
+    });
+
+    it("reads Retry-After delay-seconds with surrounding whitespace", async () => {
+      mocks.pushMessage.mockRejectedValueOnce(makeRateLimitError(" 30 "));
+
+      await expect(
+        adapter.postMessage("line:bot-123:user:u-123", "Hello")
+      ).rejects.toMatchObject({ retryAfter: 30 });
+    });
+
+    describe("with an HTTP-date Retry-After", () => {
+      const NOW = Date.parse("Sun, 06 Nov 1994 08:49:37 GMT");
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(NOW);
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it.each([
+        ["IMF-fixdate", "Sun, 06 Nov 1994 08:50:37 GMT", NOW, 60],
+        ["RFC 850", "Sunday, 06-Nov-94 08:50:37 GMT", NOW, 60],
+        ["asctime", "Sun Nov  6 08:50:37 1994", NOW, 60],
+        [
+          "IMF-fixdate a fraction of a second ahead",
+          "Sun, 06 Nov 1994 08:49:38 GMT",
+          NOW + 250,
+          1,
+        ],
+        [
+          "IMF-fixdate in the past",
+          "Sun, 06 Nov 1994 08:48:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "IMF-fixdate equal to now",
+          "Sun, 06 Nov 1994 08:49:37 GMT",
+          NOW,
+          undefined,
+        ],
+        ["a lowercase date", "sun, 06 nov 1994 08:50:37 gmt", NOW, undefined],
+        [
+          "an impossible calendar date (31 Feb)",
+          "Sun, 31 Feb 1995 08:50:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an invalid clock hour (24:00:00)",
+          "Sun, 06 Nov 1994 24:00:00 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an invalid clock second (08:59:60)",
+          "Sun, 06 Nov 1994 08:59:60 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "a 4-digit year under 100",
+          "Sun, 06 Nov 0030 08:50:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an RFC 850 year more than 50 years ahead (resolved to past)",
+          "Sunday, 06-Nov-45 08:50:37 GMT",
+          NOW,
+          undefined,
+        ],
+        [
+          "an overflowing delay-seconds header",
+          "9".repeat(400),
+          NOW,
+          undefined,
+        ],
+      ])(
+        "maps a Retry-After in %s form to the seconds left",
+        async (_label, retryAfterHeader, nowMs, expectedRetryAfter) => {
+          vi.setSystemTime(nowMs);
+          mocks.pushMessage.mockRejectedValueOnce(
+            makeRateLimitError(retryAfterHeader)
+          );
+
+          const rejection: unknown = await adapter
+            .postMessage("line:bot-123:user:u-123", "Hello")
+            .catch((error: unknown) => error);
+
+          expect(rejection).toBeInstanceOf(AdapterRateLimitError);
+          expect((rejection as AdapterRateLimitError).retryAfter).toBe(
+            expectedRetryAfter
+          );
+        }
+      );
+    });
+
     it("says why LINE answered 429", async () => {
       const failure = makeRateLimitError(
         undefined,
@@ -4253,6 +4369,25 @@ describe(LineAdapter, () => {
       expect(result.recipientCount).toBe(500);
     });
 
+    it("rejects a quote token in a broadcast before calling LINE", async () => {
+      await expect(
+        adapter.broadcastMessages({ quoteToken: "qt-1", text: "Hi" } as never)
+      ).rejects.toThrow(/not broadcast or multicast/u);
+
+      expect(mocks.broadcastWithHttpInfo).not.toHaveBeenCalled();
+    });
+
+    it("rejects a quote token in a multicast before calling LINE", async () => {
+      await expect(
+        adapter.multicastMessages([USER_A], {
+          quoteToken: "qt-1",
+          sticker: { packageId: "446", stickerId: "1988" },
+        } as never)
+      ).rejects.toThrow(/not broadcast or multicast/u);
+
+      expect(mocks.multicastWithHttpInfo).not.toHaveBeenCalled();
+    });
+
     it("maps a 429 multicast to AdapterRateLimitError", async () => {
       mocks.multicastWithHttpInfo.mockRejectedValueOnce(makeRateLimitError());
 
@@ -4448,6 +4583,92 @@ describe(LineAdapter, () => {
       await deliver({ message: { id: "msg-1", text: "hello", type: "text" } });
 
       expect(set).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("unsupported uploads", () => {
+    const UPLOAD_WARNING =
+      "LINE cannot upload files or attachments; they were not sent";
+    const USER_A = `U${"a".repeat(32)}`;
+    const file = { data: Buffer.from("x"), filename: "a.txt" };
+    const attachment = {
+      type: "image" as const,
+      url: "https://example.com/a.png",
+    };
+    let warn: Mock<Logger["warn"]>;
+
+    beforeEach(async () => {
+      warn = vi.fn<Logger["warn"]>();
+      await adapter.initialize({
+        getLogger: vi.fn<() => Partial<Logger>>(() => ({
+          debug: vi.fn<Logger["debug"]>(),
+          error: vi.fn<Logger["error"]>(),
+          info: vi.fn<Logger["info"]>(),
+          warn,
+        })),
+      } as never);
+      mocks.pushMessage.mockResolvedValue({ sentMessages: [{ id: "p-1" }] });
+      mocks.broadcastWithHttpInfo.mockResolvedValue(acceptedResponse("req-b"));
+      mocks.multicastWithHttpInfo.mockResolvedValue(acceptedResponse("req-m"));
+    });
+
+    it.each([
+      [
+        "attachments",
+        { attachments: [attachment] },
+        { attachments: 1, files: 0 },
+      ],
+      ["files", { files: [file, file] }, { attachments: 0, files: 2 }],
+      [
+        "both",
+        { attachments: [attachment], files: [file] },
+        { attachments: 1, files: 1 },
+      ],
+    ])("warns when postMessage drops %s", async (_label, uploads, counts) => {
+      await adapter.postMessage("line:bot-123:user:u-123", {
+        markdown: "See this",
+        ...uploads,
+      } as never);
+
+      expect(mocks.pushMessage).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(UPLOAD_WARNING, counts);
+    });
+
+    it("does not warn when nothing is dropped", async () => {
+      await adapter.postMessage("line:bot-123:user:u-123", {
+        attachments: [],
+        markdown: "Plain",
+      } as never);
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("warns with the totals across every broadcast postable", async () => {
+      await adapter.broadcastMessages([
+        { attachments: [attachment], raw: "one" },
+        { files: [file], markdown: "two" },
+        "three",
+      ] as never);
+
+      expect(mocks.broadcastWithHttpInfo).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(UPLOAD_WARNING, {
+        attachments: 1,
+        files: 1,
+      });
+    });
+
+    it("warns when a multicast drops attachments or files", async () => {
+      await adapter.multicastMessages([USER_A], {
+        attachments: [attachment, attachment],
+        files: [file],
+        markdown: "Hi",
+      } as never);
+
+      expect(mocks.multicastWithHttpInfo).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(UPLOAD_WARNING, {
+        attachments: 2,
+        files: 1,
+      });
     });
   });
 
@@ -4820,6 +5041,45 @@ describe(LineAdapter, () => {
       originalContentUrl: "https://example.com/original.mp4",
       previewImageUrl: "https://example.com/preview.jpg",
     };
+
+    it.each([
+      ["image", "image", { image: media }],
+      ["video", "video", { video: media }],
+      ["audio", "audio", { audio }],
+      ["location", "location", { location }],
+      [
+        "sticker",
+        "sticker",
+        { sticker: { packageId: "446", stickerId: "1988" } },
+      ],
+      ["text", "text", { text: "Hello" }],
+      ["markdown", "text", { markdown: "**Hi**" }],
+      [
+        "flex",
+        "text",
+        {
+          flex: {
+            altText: "Card",
+            contents: {
+              body: { contents: [], layout: "vertical", type: "box" },
+              type: "bubble",
+            },
+          },
+        },
+      ],
+    ])(
+      "reports a sent %s postable as raw.message.type %s",
+      async (_label, expectedType, postable) => {
+        const result = await adapter.postMessage(
+          "line:bot-123:user:u-123",
+          postable as never
+        );
+
+        expect(result.raw.type === "message" && result.raw.message.type).toBe(
+          expectedType
+        );
+      }
+    );
 
     it.each(["image", "video"] as const)(
       "sends a native %s message via push",

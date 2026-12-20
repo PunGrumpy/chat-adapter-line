@@ -116,6 +116,39 @@ type ChatWithDeletes = ChatInstance & {
 
 type RawMessageType = LineMessageEvent["message"]["type"];
 
+const NATIVE_RAW_MESSAGE_TYPES: ReadonlySet<string> = new Set<RawMessageType>([
+  "audio",
+  "image",
+  "location",
+  "sticker",
+  "video",
+]);
+
+const isNativeRawMessageType = (type: string): type is RawMessageType =>
+  NATIVE_RAW_MESSAGE_TYPES.has(type);
+
+// Flex and textV2 messages have no webhook counterpart, so they report as text.
+const toRawMessageType = (
+  type: messagingApi.Message["type"] | undefined
+): RawMessageType =>
+  type !== undefined && isNativeRawMessageType(type) ? type : "text";
+
+const countUploads = (
+  postables: readonly LinePostableMessage[],
+  key: "attachments" | "files"
+): number => {
+  let count = 0;
+  for (const postable of postables) {
+    if (isRecord(postable)) {
+      const uploads: unknown = postable[key];
+      if (Array.isArray(uploads)) {
+        count += uploads.length;
+      }
+    }
+  }
+  return count;
+};
+
 type SendResult = Partial<LineRawMessage>;
 
 const verifySignature = (
@@ -317,8 +350,135 @@ const isInvalidReplyTokenError = (error: unknown): boolean =>
   error.status === 400 &&
   parseLineErrorMessage(error.body) === INVALID_REPLY_TOKEN_MESSAGE;
 
-// The leading integer, read the way Number.parseInt(value, 10) reads it.
-const RETRY_AFTER_SECONDS_PATTERN = /^\s*(?<seconds>[+-]?\d+)/u;
+const DELAY_SECONDS_PATTERN = /^\d+$/u;
+
+const HTTP_MONTHS: Readonly<Record<string, number>> = {
+  Apr: 3,
+  Aug: 7,
+  Dec: 11,
+  Feb: 1,
+  Jan: 0,
+  Jul: 6,
+  Jun: 5,
+  Mar: 2,
+  May: 4,
+  Nov: 10,
+  Oct: 9,
+  Sep: 8,
+};
+
+// RFC 9110 HTTP-date: IMF-fixdate, then the obsolete RFC 850 and asctime forms.
+// Components are parsed explicitly so invalid calendar dates or clock fields do
+// not silently roll forward under Date.parse().
+const IMF_FIXDATE_PATTERN =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/u;
+const RFC850_DATE_PATTERN =
+  /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/u;
+const ASCTIME_DATE_PATTERN =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day>[ \d]\d) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/u;
+
+const RFC850_WINDOW_YEARS = 50;
+const YEARS_PER_CENTURY = 100;
+const MAX_HOUR = 23;
+const MAX_MINUTE_OR_SECOND = 59;
+
+const resolveRfc850Year = (twoDigitYear: number, nowMs: number): number => {
+  const currentYear = new Date(nowMs).getUTCFullYear();
+  const century =
+    Math.floor(currentYear / YEARS_PER_CENTURY) * YEARS_PER_CENTURY;
+  const candidate = century + twoDigitYear;
+  if (candidate - currentYear > RFC850_WINDOW_YEARS) {
+    return candidate - YEARS_PER_CENTURY;
+  }
+  if (candidate - currentYear <= -RFC850_WINDOW_YEARS) {
+    return candidate + YEARS_PER_CENTURY;
+  }
+  return candidate;
+};
+
+const matchHttpDate = (
+  value: string
+): { groups: Record<string, string>; isRfc850: boolean } | undefined => {
+  const imf = IMF_FIXDATE_PATTERN.exec(value);
+  if (imf?.groups) {
+    return { groups: imf.groups, isRfc850: false };
+  }
+  const rfc850 = RFC850_DATE_PATTERN.exec(value);
+  if (rfc850?.groups) {
+    return { groups: rfc850.groups, isRfc850: true };
+  }
+  const asctime = ASCTIME_DATE_PATTERN.exec(value);
+  if (asctime?.groups) {
+    return { groups: asctime.groups, isRfc850: false };
+  }
+  return undefined;
+};
+
+const parseHttpDate = (value: string, nowMs: number): number => {
+  const matched = matchHttpDate(value);
+  if (!matched) {
+    return Number.NaN;
+  }
+
+  const month = HTTP_MONTHS[matched.groups.month];
+  const day = Number(matched.groups.day.trim());
+  const rawYear = Number(matched.groups.year);
+  const year = matched.isRfc850 ? resolveRfc850Year(rawYear, nowMs) : rawYear;
+  const hour = Number(matched.groups.hour);
+  const minute = Number(matched.groups.minute);
+  const second = Number(matched.groups.second);
+
+  if (
+    month === undefined ||
+    day < 1 ||
+    hour > MAX_HOUR ||
+    minute > MAX_MINUTE_OR_SECOND ||
+    second > MAX_MINUTE_OR_SECOND
+  ) {
+    return Number.NaN;
+  }
+
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  date.setUTCHours(hour, minute, second, 0);
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day
+  ) {
+    return Number.NaN;
+  }
+
+  return date.getTime();
+};
+
+const MS_PER_SECOND = 1000;
+
+/**
+ * Reads a `Retry-After` header as a positive number of seconds: either
+ * RFC 9110 delay-seconds or an HTTP-date in the future. Anything else,
+ * including zero and past dates, means no delay is known.
+ */
+const parseRetryAfter = (value: string | null): number | undefined => {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") {
+    return undefined;
+  }
+
+  if (DELAY_SECONDS_PATTERN.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
+  }
+
+  const nowMs = Date.now();
+  const retryAt = parseHttpDate(trimmed, nowMs);
+  if (!Number.isFinite(retryAt)) {
+    return undefined;
+  }
+  const seconds = Math.ceil((retryAt - nowMs) / MS_PER_SECOND);
+  return seconds > 0 ? seconds : undefined;
+};
 
 const toRateLimitError = (
   error: unknown
@@ -326,13 +486,9 @@ const toRateLimitError = (
   if (!(error instanceof HTTPFetchError) || error.status !== 429) {
     return undefined;
   }
-  const seconds = RETRY_AFTER_SECONDS_PATTERN.exec(
-    error.headers.get("retry-after") ?? ""
-  )?.groups?.seconds;
-  const retryAfter = seconds === undefined ? Number.NaN : Number(seconds);
   const rateLimit = new AdapterRateLimitError(
     "line",
-    retryAfter >= 0 ? retryAfter : undefined
+    parseRetryAfter(error.headers.get("retry-after"))
   );
   const reason = parseLineErrorMessage(error.body);
   if (reason !== undefined) {
@@ -1246,14 +1402,6 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   ): Promise<RawMessage<LineEvent>> {
     const { sourceId, sourceType } = this.decodeThreadId(threadId);
 
-    const files =
-      isRecord(message) && Array.isArray(message.files) ? message.files : [];
-    if (files.length > 0) {
-      this.logger.warn("File attachments are not directly supported in LINE", {
-        count: files.length,
-      });
-    }
-
     const converted = toLineMessages(message, this.converter);
     const lineMessages =
       quoteToken === undefined ? converted : quoteFirst(converted, quoteToken);
@@ -1271,10 +1419,26 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       );
     }
 
+    this.warnOnUnsupportedUploads(message);
+
     const result = await this.sendInBatches(threadId, sourceId, lineMessages);
-    const sentType = lineMessages[0]?.type === "audio" ? "audio" : "text";
+    const sentType = toRawMessageType(lineMessages[0]?.type);
 
     return this.buildRawMessage(result, "", threadId, sentType);
+  }
+
+  private warnOnUnsupportedUploads(
+    messages: LinePostableMessage | LinePostableMessage[]
+  ): void {
+    const postables = Array.isArray(messages) ? messages : [messages];
+    const files = countUploads(postables, "files");
+    const attachments = countUploads(postables, "attachments");
+    if (files > 0 || attachments > 0) {
+      this.logger.warn(
+        "LINE cannot upload files or attachments; they were not sent",
+        { attachments, files }
+      );
+    }
   }
 
   /**
@@ -1291,6 +1455,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   ): Promise<LineBatchSendResult> {
     validateRetryKey(options.retryKey);
     const lineMessages = toBatchLineMessages(messages, this.converter);
+    this.warnOnUnsupportedUploads(messages);
 
     const response = await this.callLine(() =>
       this.client.broadcastWithHttpInfo(
@@ -1325,6 +1490,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     validateMulticastRecipients(userIds);
     validateAggregationUnits(options.customAggregationUnits);
     const lineMessages = toBatchLineMessages(messages, this.converter);
+    this.warnOnUnsupportedUploads(messages);
 
     const response = await this.callLine(() =>
       this.client.multicastWithHttpInfo(

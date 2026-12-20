@@ -658,6 +658,18 @@ describe(toBatchLineMessages, () => {
       )
     ).toThrow(/not broadcast or multicast/u);
   });
+
+  it.each([
+    ["a text postable", { quoteToken: "qt-1", text: "Got it" }],
+    [
+      "a sticker postable",
+      { quoteToken: "qt-1", sticker: { packageId: "446", stickerId: "1988" } },
+    ],
+  ])("rejects a quote token on %s", (_label, message) => {
+    expect(() => toBatchLineMessages(message as never, converter)).toThrow(
+      /quoting on reply and push messages, not broadcast or multicast/u
+    );
+  });
 });
 
 describe(validateAggregationUnits, () => {

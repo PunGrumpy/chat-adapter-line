@@ -3464,14 +3464,22 @@ describe(LineAdapter, () => {
   });
 
   describe("fetchThread", () => {
+    let logger: {
+      debug: Mock<Logger["debug"]>;
+      error: Mock<Logger["error"]>;
+      info: Mock<Logger["info"]>;
+      warn: Mock<Logger["warn"]>;
+    };
+
     beforeEach(async () => {
+      logger = {
+        debug: vi.fn<Logger["debug"]>(),
+        error: vi.fn<Logger["error"]>(),
+        info: vi.fn<Logger["info"]>(),
+        warn: vi.fn<Logger["warn"]>(),
+      };
       await adapter.initialize({
-        getLogger: vi.fn<() => Partial<Logger>>(() => ({
-          debug: vi.fn<Logger["debug"]>(),
-          error: vi.fn<Logger["error"]>(),
-          info: vi.fn<Logger["info"]>(),
-          warn: vi.fn<Logger["warn"]>(),
-        })),
+        getLogger: vi.fn<() => Partial<Logger>>(() => logger),
       } as never);
     });
 
@@ -3497,18 +3505,30 @@ describe(LineAdapter, () => {
       expect(result.metadata).toStrictEqual({});
     });
 
-    it("does not cache transient user fetch failures", async () => {
-      mocks.getProfile
-        .mockRejectedValueOnce(makeLineError(500, { message: "boom" }))
-        .mockResolvedValueOnce({ displayName: "Recovered", userId: "u-123" });
+    it.each([
+      { error: () => makeLineError(500, { message: "boom" }), kind: "a 500" },
+      { error: () => new TypeError("fetch failed"), kind: "a network error" },
+    ])(
+      "retries a user thread after $kind and caches the recovered profile",
+      async ({ error }) => {
+        mocks.getProfile
+          .mockRejectedValueOnce(error())
+          .mockResolvedValueOnce({ displayName: "Recovered", userId: "u-123" });
 
-      const first = await adapter.fetchThread("line:bot-123:user:u-123");
-      const second = await adapter.fetchThread("line:bot-123:user:u-123");
+        const first = await adapter.fetchThread("line:bot-123:user:u-123");
+        const second = await adapter.fetchThread("line:bot-123:user:u-123");
+        const third = await adapter.fetchThread("line:bot-123:user:u-123");
 
-      expect(first.metadata).toStrictEqual({});
-      expect(second.metadata).toStrictEqual({ displayName: "Recovered" });
-      expect(mocks.getProfile).toHaveBeenCalledTimes(2);
-    });
+        expect(first.metadata).toStrictEqual({});
+        expect(second.metadata).toStrictEqual({ displayName: "Recovered" });
+        expect(third.metadata).toStrictEqual({ displayName: "Recovered" });
+        expect(mocks.getProfile).toHaveBeenCalledTimes(2);
+        expect(logger.debug).toHaveBeenCalledExactlyOnceWith(
+          "Failed to fetch the LINE profile for a thread",
+          expect.objectContaining({ threadId: "line:bot-123:user:u-123" })
+        );
+      }
+    );
 
     it("caches a 404 user lookup fallback", async () => {
       mocks.getProfile.mockRejectedValue(
@@ -3519,22 +3539,58 @@ describe(LineAdapter, () => {
       await adapter.fetchThread("line:bot-123:user:u-404");
 
       expect(mocks.getProfile).toHaveBeenCalledOnce();
+      expect(logger.debug).not.toHaveBeenCalled();
     });
 
-    it("does not cache transient group fetch failures", async () => {
-      mocks.getGroupSummary
-        .mockRejectedValueOnce(makeLineError(500, { message: "boom" }))
-        .mockResolvedValueOnce({
-          groupId: "g-123",
-          groupName: "Recovered Group",
-        });
+    it.each([
+      { error: () => makeLineError(500, { message: "boom" }), kind: "a 500" },
+      { error: () => new TypeError("fetch failed"), kind: "a network error" },
+    ])(
+      "retries a group thread after $kind and caches the recovered summary",
+      async ({ error }) => {
+        mocks.getGroupSummary
+          .mockRejectedValueOnce(error())
+          .mockResolvedValueOnce({
+            groupId: "g-123",
+            groupName: "Recovered Group",
+          });
 
-      const first = await adapter.fetchThread("line:bot-123:group:g-123");
-      const second = await adapter.fetchThread("line:bot-123:group:g-123");
+        const first = await adapter.fetchThread("line:bot-123:group:g-123");
+        const second = await adapter.fetchThread("line:bot-123:group:g-123");
+        const third = await adapter.fetchThread("line:bot-123:group:g-123");
 
-      expect(first.metadata).toStrictEqual({});
-      expect(second.channelName).toBe("Recovered Group");
-      expect(mocks.getGroupSummary).toHaveBeenCalledTimes(2);
+        const recovered = {
+          channelName: "Recovered Group",
+          metadata: { groupName: "Recovered Group" },
+        };
+        expect(
+          [first, second, third].map(({ channelName, metadata }) => ({
+            channelName,
+            metadata,
+          }))
+        ).toStrictEqual([
+          { channelName: undefined, metadata: {} },
+          recovered,
+          recovered,
+        ]);
+        expect(mocks.getGroupSummary).toHaveBeenCalledTimes(2);
+        expect(logger.debug).toHaveBeenCalledExactlyOnceWith(
+          "Failed to fetch the LINE group summary for a thread",
+          expect.objectContaining({ threadId: "line:bot-123:group:g-123" })
+        );
+      }
+    );
+
+    it("caches a 404 group lookup fallback", async () => {
+      mocks.getGroupSummary.mockRejectedValue(
+        makeLineError(404, { message: "Not found" })
+      );
+
+      await adapter.fetchThread("line:bot-123:group:g-404");
+      await adapter.fetchThread("line:bot-123:group:g-404");
+
+      expect(mocks.getGroupSummary).toHaveBeenCalledOnce();
+      expect(logger.debug).not.toHaveBeenCalled();
     });
 
     it("fetches group thread info", async () => {
@@ -3973,6 +4029,16 @@ describe(LineAdapter, () => {
         await expect(adapter.getUser(USER_ID)).rejects.toBeInstanceOf(
           errorClass
         );
+      }
+    );
+
+    it.each(["", "unknown", "..", "U123"])(
+      "rejects the user ID %j before asking LINE",
+      async (userId) => {
+        await expect(adapter.getUser(userId)).rejects.toBeInstanceOf(
+          ValidationError
+        );
+        expect(mocks.getProfile).not.toHaveBeenCalled();
       }
     );
 

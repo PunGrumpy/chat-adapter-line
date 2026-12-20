@@ -82,6 +82,7 @@ import type {
   LineRawMessage,
   LineThreadId,
   LineUnsendEvent,
+  LineUserInfo,
 } from "./types.js";
 
 export { LineFormatConverter } from "./lib/format-converter.js";
@@ -92,19 +93,6 @@ export { LineFormatConverter } from "./lib/format-converter.js";
  * exports.
  */
 type LineAttachment = Attachment & { fetchMetadata?: Record<string, string> };
-
-/**
- * The fields of the Chat SDK's `UserInfo`, which `chat` only exports from
- * 4.27.0 on.
- */
-interface LineUserInfo {
-  avatarUrl?: string;
-  email?: string;
-  fullName: string;
-  isBot: boolean;
-  userId: string;
-  userName: string;
-}
 
 interface LineMessageDeletedInput {
   adapter: Adapter;
@@ -731,6 +719,12 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
    * consented.
    */
   async getUser(userId: string): Promise<LineUserInfo | null> {
+    if (!isLineUserId(userId)) {
+      throw new ValidationError(
+        "line",
+        `Invalid LINE user ID: ${userId}. Use the userId values from webhook events.`
+      );
+    }
     try {
       const profile = await this.callLine(() => this.client.getProfile(userId));
       return {
@@ -1692,8 +1686,15 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       if (error instanceof AdapterRateLimitError) {
         throw error;
       }
+      const notFound = error instanceof ResourceNotFoundError;
+      if (!notFound) {
+        this.logger.debug("Failed to fetch the LINE profile for a thread", {
+          error,
+          threadId,
+        });
+      }
       return {
-        cacheable: error instanceof ResourceNotFoundError,
+        cacheable: notFound,
         info: {
           channelId,
           channelName: undefined,
@@ -1728,8 +1729,18 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       if (error instanceof AdapterRateLimitError) {
         throw error;
       }
+      const notFound = error instanceof ResourceNotFoundError;
+      if (!notFound) {
+        this.logger.debug(
+          "Failed to fetch the LINE group summary for a thread",
+          {
+            error,
+            threadId,
+          }
+        );
+      }
       return {
-        cacheable: error instanceof ResourceNotFoundError,
+        cacheable: notFound,
         info: {
           channelId,
           channelName: undefined,

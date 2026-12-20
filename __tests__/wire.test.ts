@@ -29,7 +29,7 @@ import type { LineAdapterConfig, LineEvent } from "../src/types.js";
 const CHANNEL_ACCESS_TOKEN = "test-token";
 const CHANNEL_SECRET = "test-secret";
 const BOT_USER_ID = "Ubot";
-const USER_ID = "U1";
+const USER_ID = `U${"1".repeat(32)}`;
 const THREAD_ID = `line:${BOT_USER_ID}:user:${USER_ID}`;
 const REPLY_TOKEN = "reply-token-1";
 const RETRY_KEY = "123e4567-e89b-12d3-a456-426614174000";
@@ -489,6 +489,55 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
       );
 
       await expect(adapter.getUser(USER_ID)).resolves.toBeNull();
+    });
+  });
+
+  it("starts LINE's loading animation in a 1:1 chat", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 202));
+
+    await adapter.startTyping(THREAD_ID);
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    const requests = await sendRequests();
+    expect(requests[0]).toMatchObject({
+      body: { chatId: USER_ID, loadingSeconds: 20 },
+      method: "POST",
+      url: "https://api.line.me/v2/bot/chat/loading/start",
+    });
+    expect(requests[0]?.headers.get("authorization")).toBe(
+      `Bearer ${CHANNEL_ACCESS_TOKEN}`
+    );
+  });
+
+  it("names a group thread from LINE's group summary", async () => {
+    const groupId = `C${"2".repeat(32)}`;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        groupId,
+        groupName: "Team Chat",
+        pictureUrl: "https://profile.line-scdn.net/group",
+      })
+    );
+
+    const thread = await adapter.fetchThread(
+      `line:${BOT_USER_ID}:group:${groupId}`
+    );
+
+    const requests = await sendRequests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      method: "GET",
+      url: `https://api.line.me/v2/bot/group/${groupId}/summary`,
+    });
+    expect(requests[0]?.headers.get("authorization")).toBe(
+      `Bearer ${CHANNEL_ACCESS_TOKEN}`
+    );
+    expect(thread).toMatchObject({
+      channelName: "Team Chat",
+      isDM: false,
+      metadata: { groupName: "Team Chat" },
     });
   });
 

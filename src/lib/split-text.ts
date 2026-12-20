@@ -27,10 +27,14 @@ const findBreak = (
 ): Break => {
   const windowEnd = offset + limit;
   const minEnd = offset + limit / 2;
+  const minIndex = Math.ceil(minEnd);
 
   for (const separator of SEPARATORS) {
-    const index = text.lastIndexOf(separator, windowEnd);
-    if (index >= minEnd) {
+    const localIndex = text
+      .slice(minIndex, windowEnd + separator.length)
+      .lastIndexOf(separator);
+    if (localIndex !== -1) {
+      const index = minIndex + localIndex;
       return { end: index, nextStart: index + separator.length };
     }
   }

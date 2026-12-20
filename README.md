@@ -155,7 +155,7 @@ The message goes out over the Push API, so it counts against the monthly quota. 
 
 #### Looking up a user
 
-`bot.getAdapter("line").getUser(userId)` returns the user's LINE profile:
+`bot.getAdapter("line").getUser(userId)` returns a `LineUserInfo` with the user's LINE profile:
 
 - `fullName` is the LINE display name.
 - `avatarUrl` is the profile picture, unset when the user has none.
@@ -219,7 +219,7 @@ Broadcast and multicast sends return no quote token, so those messages cannot be
 
 The adapter keeps each quote token in your state adapter for seven days, keyed by thread and message, so any instance of your bot can quote it. That is one extra state write per quotable message, whether a user sent it or the bot did.
 
-Every inbound text, image, video, and sticker message also carries its `quoteToken` itself. Passing it on a text postable is the explicit form, and an explicit `quoteToken` wins over the one `thread.reply()` looks up:
+Every inbound text, image, video, and sticker message also carries its `quoteToken` itself. Passing it on a text or sticker postable is the explicit form, and an explicit `quoteToken` wins over the one `thread.reply()` looks up:
 
 ```typescript
 import { LineMessage, linePostable } from "chat-adapter-line";
@@ -236,7 +236,7 @@ bot.onSubscribedMessage(async (thread, message) => {
 });
 ```
 
-`quoteToken` works on `text`, `raw`, `markdown`, and `ast` postables and survives both the Reply API and Push API paths. LINE cannot quote from a card or audio message, so combining those with a `quoteToken` throws a `ValidationError` rather than sending an unquoted message.
+`quoteToken` works on `text`, `raw`, `markdown`, `ast`, and `sticker` postables and survives both the Reply API and Push API paths. LINE cannot quote from a card, Flex Message, image, video, audio, or location message, so combining any of those with a `quoteToken` throws a `ValidationError` rather than sending an unquoted message. Broadcast and multicast reject `quoteToken` too.
 
 When an inbound message is itself quoting an earlier one, `message.quotedMessageId` holds LINE's ID for the message being quoted:
 
@@ -420,7 +420,7 @@ const catalog = defineCatalog(schema, {
 bot.onDirectMessage(async (thread, message) => {
   await thread.startTyping();
   const result = streamText({
-    model: "anthropic/claude-haiku-5.5",
+    model: "anthropic/claude-haiku-4.5",
     prompt: message.text,
     system: catalog.prompt(),
   });
@@ -659,20 +659,31 @@ The Chat SDK's own thread history still keeps the unsent text, and `thread.messa
 ```typescript
 const adapter = createLineAdapter();
 
-const { requestId } = await adapter.broadcastMessages("New release is out", {
-  retryKey: crypto.randomUUID(),
-});
+const { requestId, messageCount } = await adapter.broadcastMessages(
+  "New release is out",
+  { retryKey: crypto.randomUUID() }
+);
 
-await adapter.multicastMessages(
+const result = await adapter.multicastMessages(
   ["U1234567890abcdef1234567890abcdef", "U2345678901abcdef2345678901abcdef"],
   [{ markdown: "**Reminder**: stand-up at 10" }, "See you there"],
-  { retryKey: crypto.randomUUID(), notificationDisabled: true }
+  {
+    retryKey: crypto.randomUUID(),
+    notificationDisabled: true,
+    customAggregationUnits: ["release_notes"],
+  }
 );
 ```
 
-The adapter forwards `retryKey` as `X-Line-Retry-Key`. Reuse the same key when you retry a request whose outcome you don't know, and LINE delivers it once.
+The adapter forwards `retryKey` as `X-Line-Retry-Key`. Reuse the same key when you retry a request whose outcome you don't know, and LINE delivers it once. Set `notificationDisabled` to deliver silently without a push notification. On `multicastMessages()`, pass `LineMulticastOptions.customAggregationUnits` to tag the send for LINE's per-unit statistics: LINE accepts at most one unit name, 1 to 30 ASCII alphanumeric or underscore characters.
 
-Before calling LINE, the adapter validates user IDs, the retry key, and the five-message limit, and throws instead of truncating. LINE's errors become the shared error classes listed under [Errors from LINE](#errors-from-line). The returned `requestId` is LINE's `X-Line-Request-Id`, which you can use to reconcile the submission.
+Both methods return a `LineBatchSendResult`:
+
+- `requestId` is LINE's `X-Line-Request-Id` when returned, which you can use to reconcile the submission.
+- `messageCount` is the number of LINE message objects submitted.
+- `recipientCount` is the number of recipients addressed, set on `multicastMessages()` only.
+
+Before calling LINE, the adapter validates user IDs, `retryKey`, `customAggregationUnits`, and the five-message limit, and throws a `ValidationError` instead of truncating. LINE only supports `mentions` and `quoteToken` on reply and push messages, so passing either to `broadcastMessages()` or `multicastMessages()` is rejected pre-flight with a `ValidationError`. LINE's errors become the shared error classes listed under [Errors from LINE](#errors-from-line).
 
 ## API reference
 
@@ -722,7 +733,7 @@ These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on t
 | `startTyping` | Shows LINE's loading animation in a 1:1 chat. See [Typing indicator](#typing-indicator). |
 | `markAsRead` | Backs `thread.markAsRead()`. See [Read receipts](#read-receipts). |
 | `openDM` | Returns the thread ID of the 1:1 chat with a LINE user. See [Messaging a user first](#messaging-a-user-first). |
-| `getUser` | Returns a user's LINE profile, or `null` when LINE will not share it. See [Looking up a user](#looking-up-a-user). |
+| `getUser` | Returns a user's LINE profile (`LineUserInfo`), or `null` when LINE will not share it. Throws a `ValidationError` for an invalid LINE user ID. See [Looking up a user](#looking-up-a-user). |
 | `fetchThread` | Returns thread info with the user's display name or the group's name, cached for five minutes. |
 | `fetchChannelInfo` | Backs `channel.fetchMetadata()`. A 1:1 chat gets the user's display name, a group its name and member count, and a room its member count. LINE's member count leaves out the bot. A failed lookup leaves its fields out, a 429 is rethrown, and nothing is cached. |
 | `fetchMessages` | Returns no messages, because LINE has no history API. See [What LINE cannot do](#what-line-cannot-do). |
@@ -758,7 +769,7 @@ These are LINE's own, outside the Chat SDK's `Adapter` interface. Call them on t
 | `parseInboundEmojis` | Reads the native emoji off an inbound text message. See [Native emoji](#native-emoji). |
 | `isLifecycleEvent` / `toLifecycleEvent` | Recognize a lifecycle event in a raw webhook payload, and flatten it to the shape `onLifecycleEvent()` handlers receive. See [Lifecycle events](#lifecycle-events). |
 
-The package also exports the TypeScript types for its options, events, and postables, such as `LineAdapterConfig`, `LineMessageData`, `LineLifecycleEvent`, and `LinePostableMessage`. [`src/index.ts`](./src/index.ts) lists them all.
+The package also exports the TypeScript types for its options, events, profiles, batch results, and postables, such as `LineAdapterConfig`, `LineMessageData`, `LineLifecycleEvent`, `LinePostableMessage`, `LineUserInfo`, `LineMulticastOptions`, and `LineBatchSendResult`. [`src/index.ts`](./src/index.ts) lists them all.
 
 ## Run benchmarks
 

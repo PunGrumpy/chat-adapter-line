@@ -223,6 +223,7 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -359,6 +360,25 @@ describe("LINE adapter over the real @line/bot-sdk client", () => {
 
     expect(rejection).toBeInstanceOf(AdapterRateLimitError);
     expect((rejection as AdapterRateLimitError).retryAfter).toBe(30);
+  });
+
+  it("reads an HTTP-date Retry-After from a 429 as seconds from now", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("Wed, 21 Oct 2015 07:28:00 GMT"));
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { message: "The API rate limit has been exceeded. Try again later." },
+        429,
+        { "Retry-After": "Wed, 21 Oct 2015 07:29:30 GMT" }
+      )
+    );
+
+    const rejection: unknown = await adapter
+      .postMessage(THREAD_ID, "Hello")
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(AdapterRateLimitError);
+    expect((rejection as AdapterRateLimitError).retryAfter).toBe(90);
   });
 
   it.each([

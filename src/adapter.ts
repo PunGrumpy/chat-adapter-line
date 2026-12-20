@@ -116,6 +116,39 @@ type ChatWithDeletes = ChatInstance & {
 
 type RawMessageType = LineMessageEvent["message"]["type"];
 
+const NATIVE_RAW_MESSAGE_TYPES: ReadonlySet<string> = new Set<RawMessageType>([
+  "audio",
+  "image",
+  "location",
+  "sticker",
+  "video",
+]);
+
+const isNativeRawMessageType = (type: string): type is RawMessageType =>
+  NATIVE_RAW_MESSAGE_TYPES.has(type);
+
+// Flex and textV2 messages have no webhook counterpart, so they report as text.
+const toRawMessageType = (
+  type: messagingApi.Message["type"] | undefined
+): RawMessageType =>
+  type !== undefined && isNativeRawMessageType(type) ? type : "text";
+
+const countUploads = (
+  postables: readonly LinePostableMessage[],
+  key: "attachments" | "files"
+): number => {
+  let count = 0;
+  for (const postable of postables) {
+    if (isRecord(postable)) {
+      const uploads: unknown = postable[key];
+      if (Array.isArray(uploads)) {
+        count += uploads.length;
+      }
+    }
+  }
+  return count;
+};
+
 type SendResult = Partial<LineRawMessage>;
 
 const verifySignature = (
@@ -317,8 +350,53 @@ const isInvalidReplyTokenError = (error: unknown): boolean =>
   error.status === 400 &&
   parseLineErrorMessage(error.body) === INVALID_REPLY_TOKEN_MESSAGE;
 
-// The leading integer, read the way Number.parseInt(value, 10) reads it.
-const RETRY_AFTER_SECONDS_PATTERN = /^\s*(?<seconds>[+-]?\d+)/u;
+const DELAY_SECONDS_PATTERN = /^\d+$/u;
+
+// RFC 9110 HTTP-date: IMF-fixdate, then the obsolete RFC 850 and asctime forms.
+// Date.parse alone would read values such as "-5" or "0" as calendar dates.
+const IMF_FIXDATE_PATTERN =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/u;
+const RFC850_DATE_PATTERN =
+  /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/u;
+const ASCTIME_DATE_PATTERN =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/u;
+
+const parseHttpDate = (value: string): number => {
+  if (IMF_FIXDATE_PATTERN.test(value) || RFC850_DATE_PATTERN.test(value)) {
+    return Date.parse(value);
+  }
+  // asctime carries no zone, but HTTP dates are always GMT.
+  if (ASCTIME_DATE_PATTERN.test(value)) {
+    return Date.parse(`${value} GMT`);
+  }
+  return Number.NaN;
+};
+
+const MS_PER_SECOND = 1000;
+
+/**
+ * Reads a `Retry-After` header as a positive number of seconds: either
+ * RFC 9110 delay-seconds or an HTTP-date in the future. Anything else,
+ * including zero and past dates, means no delay is known.
+ */
+const parseRetryAfter = (value: string | null): number | undefined => {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") {
+    return undefined;
+  }
+
+  if (DELAY_SECONDS_PATTERN.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return seconds > 0 ? seconds : undefined;
+  }
+
+  const retryAt = parseHttpDate(trimmed);
+  if (!Number.isFinite(retryAt)) {
+    return undefined;
+  }
+  const seconds = Math.ceil((retryAt - Date.now()) / MS_PER_SECOND);
+  return seconds > 0 ? seconds : undefined;
+};
 
 const toRateLimitError = (
   error: unknown
@@ -326,13 +404,9 @@ const toRateLimitError = (
   if (!(error instanceof HTTPFetchError) || error.status !== 429) {
     return undefined;
   }
-  const seconds = RETRY_AFTER_SECONDS_PATTERN.exec(
-    error.headers.get("retry-after") ?? ""
-  )?.groups?.seconds;
-  const retryAfter = seconds === undefined ? Number.NaN : Number(seconds);
   const rateLimit = new AdapterRateLimitError(
     "line",
-    retryAfter >= 0 ? retryAfter : undefined
+    parseRetryAfter(error.headers.get("retry-after"))
   );
   const reason = parseLineErrorMessage(error.body);
   if (reason !== undefined) {
@@ -1246,13 +1320,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   ): Promise<RawMessage<LineEvent>> {
     const { sourceId, sourceType } = this.decodeThreadId(threadId);
 
-    const files =
-      isRecord(message) && Array.isArray(message.files) ? message.files : [];
-    if (files.length > 0) {
-      this.logger.warn("File attachments are not directly supported in LINE", {
-        count: files.length,
-      });
-    }
+    this.warnOnUnsupportedUploads(message);
 
     const converted = toLineMessages(message, this.converter);
     const lineMessages =
@@ -1272,9 +1340,23 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     const result = await this.sendInBatches(threadId, sourceId, lineMessages);
-    const sentType = lineMessages[0]?.type === "audio" ? "audio" : "text";
+    const sentType = toRawMessageType(lineMessages[0]?.type);
 
     return this.buildRawMessage(result, "", threadId, sentType);
+  }
+
+  private warnOnUnsupportedUploads(
+    messages: LinePostableMessage | LinePostableMessage[]
+  ): void {
+    const postables = Array.isArray(messages) ? messages : [messages];
+    const files = countUploads(postables, "files");
+    const attachments = countUploads(postables, "attachments");
+    if (files > 0 || attachments > 0) {
+      this.logger.warn(
+        "LINE cannot upload files or attachments; they were not sent",
+        { attachments, files }
+      );
+    }
   }
 
   /**
@@ -1290,6 +1372,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     options: LineBroadcastOptions = {}
   ): Promise<LineBatchSendResult> {
     validateRetryKey(options.retryKey);
+    this.warnOnUnsupportedUploads(messages);
     const lineMessages = toBatchLineMessages(messages, this.converter);
 
     const response = await this.callLine(() =>
@@ -1324,6 +1407,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     validateRetryKey(options.retryKey);
     validateMulticastRecipients(userIds);
     validateAggregationUnits(options.customAggregationUnits);
+    this.warnOnUnsupportedUploads(messages);
     const lineMessages = toBatchLineMessages(messages, this.converter);
 
     const response = await this.callLine(() =>

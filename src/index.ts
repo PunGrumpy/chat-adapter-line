@@ -94,6 +94,7 @@ export type {
   LineTextOptions,
   LineThreadId,
   LineUnsendEvent,
+  LineUserInfo,
   LineWebhookPayload,
 } from "./types.js";
 export {

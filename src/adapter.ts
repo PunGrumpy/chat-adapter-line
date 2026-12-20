@@ -82,6 +82,7 @@ import type {
   LineRawMessage,
   LineThreadId,
   LineUnsendEvent,
+  LineUserInfo,
 } from "./types.js";
 
 export { LineFormatConverter } from "./lib/format-converter.js";
@@ -92,19 +93,6 @@ export { LineFormatConverter } from "./lib/format-converter.js";
  * exports.
  */
 type LineAttachment = Attachment & { fetchMetadata?: Record<string, string> };
-
-/**
- * The fields of the Chat SDK's `UserInfo`, which `chat` only exports from
- * 4.27.0 on.
- */
-interface LineUserInfo {
-  avatarUrl?: string;
-  email?: string;
-  fullName: string;
-  isBot: boolean;
-  userId: string;
-  userName: string;
-}
 
 interface LineMessageDeletedInput {
   adapter: Adapter;

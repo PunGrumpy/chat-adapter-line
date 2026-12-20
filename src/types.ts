@@ -496,3 +496,16 @@ export interface LineBatchSendResult {
   /** Number of recipients addressed. Only set for multicast. */
   recipientCount?: number;
 }
+
+/**
+ * The fields of the Chat SDK's `UserInfo`, which `chat` only exports from
+ * 4.27.0 on.
+ */
+export interface LineUserInfo {
+  avatarUrl?: string;
+  email?: string;
+  fullName: string;
+  isBot: boolean;
+  userId: string;
+  userName: string;
+}

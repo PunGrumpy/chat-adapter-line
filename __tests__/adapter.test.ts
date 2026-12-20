@@ -4253,6 +4253,25 @@ describe(LineAdapter, () => {
       expect(result.recipientCount).toBe(500);
     });
 
+    it("rejects a quote token in a broadcast before calling LINE", async () => {
+      await expect(
+        adapter.broadcastMessages({ quoteToken: "qt-1", text: "Hi" } as never)
+      ).rejects.toThrow(/not broadcast or multicast/u);
+
+      expect(mocks.broadcastWithHttpInfo).not.toHaveBeenCalled();
+    });
+
+    it("rejects a quote token in a multicast before calling LINE", async () => {
+      await expect(
+        adapter.multicastMessages([USER_A], {
+          quoteToken: "qt-1",
+          sticker: { packageId: "446", stickerId: "1988" },
+        } as never)
+      ).rejects.toThrow(/not broadcast or multicast/u);
+
+      expect(mocks.multicastWithHttpInfo).not.toHaveBeenCalled();
+    });
+
     it("maps a 429 multicast to AdapterRateLimitError", async () => {
       mocks.multicastWithHttpInfo.mockRejectedValueOnce(makeRateLimitError());
 

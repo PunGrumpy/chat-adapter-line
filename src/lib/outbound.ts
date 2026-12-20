@@ -217,6 +217,9 @@ export const hasMentionSubstitution = (
     (entry) => entry.type === "mention"
   );
 
+const hasQuoteToken = (message: messagingApi.Message): boolean =>
+  "quoteToken" in message && message.quoteToken !== undefined;
+
 export const toBatchLineMessages = (
   messages: LinePostableMessage | LinePostableMessage[],
   converter: LineFormatConverter
@@ -243,6 +246,13 @@ export const toBatchLineMessages = (
     throw new ValidationError(
       "line",
       "LINE only renders mentions on reply and push messages, not broadcast or multicast"
+    );
+  }
+
+  if (lineMessages.some(hasQuoteToken)) {
+    throw new ValidationError(
+      "line",
+      "LINE only supports quoting on reply and push messages, not broadcast or multicast"
     );
   }
 

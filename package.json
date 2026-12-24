@@ -62,9 +62,9 @@
     "oxfmt": "^0.83.0",
     "oxlint": "^1.97.0",
     "typescript": "~7.1.2",
-    "ultracite": "8.3.2",
+    "ultracite": "8.4.0",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
-    "vite-plus": "1.11.0"
+    "vite-plus": "1.11.1"
   },
   "peerDependencies": {
     "chat": "^4.17.0"

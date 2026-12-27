@@ -53,11 +53,19 @@ export class LineFormatConverter extends BaseFormatConverter {
   }
 
   private nodeToText(node: Content): string {
-    const convert = (child: Content): string => this.nodeToText(child);
-
     if (isCodeNode(node) || isInlineCodeNode(node)) {
       return node.value;
     }
+
+    const rendered = this.renderNode(node);
+    return getNodeChildren(node).length > 0
+      ? rendered
+      : renderSdkEmoji(rendered);
+  }
+
+  private renderNode(node: Content): string {
+    const convert = (child: Content): string => this.nodeToText(child);
+
     if (node.type === "break") {
       return "\n";
     }
@@ -77,25 +85,22 @@ export class LineFormatConverter extends BaseFormatConverter {
       return this.renderLink(node, convert);
     }
     if (node.type === "image") {
-      return renderSdkEmoji(node.alt ? `${node.alt} (${node.url})` : node.url);
+      return node.alt ? `${node.alt} (${node.url})` : node.url;
     }
     if (node.type === "definition") {
-      return renderSdkEmoji(`[${node.label ?? node.identifier}]: ${node.url}`);
+      return `[${node.label ?? node.identifier}]: ${node.url}`;
     }
     if (node.type === "imageReference") {
-      return renderSdkEmoji(node.alt ?? "");
+      return node.alt ?? "";
     }
     if (node.type === "footnoteReference") {
-      return renderSdkEmoji(`[${node.label ?? node.identifier}]`);
+      return `[${node.label ?? node.identifier}]`;
     }
     if (node.type === "footnoteDefinition") {
       const label = renderSdkEmoji(`[${node.label ?? node.identifier}]`);
       return `${label}: ${this.renderBlocks(getNodeChildren(node))}`;
     }
-    const rendered = this.defaultNodeToText(node, convert);
-    return getNodeChildren(node).length > 0
-      ? rendered
-      : renderSdkEmoji(rendered);
+    return this.defaultNodeToText(node, convert);
   }
 
   private renderLink(

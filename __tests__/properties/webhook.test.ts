@@ -39,6 +39,7 @@ import type { Dispatch, Harness } from "./line-webhook.js";
 const MAX_EVENTS = 12;
 const OTHER_THREAD_ID = `line:${BOT_USER_ID}:group:Cother`;
 const UTF8_BOM = [0xef, 0xbb, 0xbf];
+const MAX_POSTBACK_DATA_LENGTH = 300;
 const MAX_POSTBACK_PART = 20;
 
 const settledMessages = (harness: Harness) =>
@@ -642,10 +643,16 @@ describe("handleWebhook properties", () => {
     it("reads back the ID and value a button was encoded with", async () => {
       await assert(
         asyncProperty(
-          text.filter((id) => id !== ""),
-          maybe(text),
+          tuple(
+            text.filter((id) => id !== ""),
+            maybe(text)
+          ).filter(
+            ([id, value]) =>
+              new URLSearchParams({ id, v: value ?? "" }).toString().length <=
+              MAX_POSTBACK_DATA_LENGTH
+          ),
           source,
-          async (id, value, from) => {
+          async ([id, value], from) => {
             const harness = await createHarness();
             await deliver(harness, [
               postbackEvent(serializePostbackData(id, value), from),

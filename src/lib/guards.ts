@@ -9,3 +9,8 @@ export const isPositiveInteger = (value: unknown): value is number =>
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+// String() throws a TypeError on an object with no usable toString, which any
+// JSON payload can carry.
+export const describeValue = (value: unknown): string =>
+  isRecord(value) ? "an object" : String(value);

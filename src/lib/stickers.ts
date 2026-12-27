@@ -7,7 +7,7 @@ import type {
   LineStickerResourceType,
   LineTextOptions,
 } from "../types.js";
-import { isNonEmptyString, isRecord } from "./guards.js";
+import { describeValue, isNonEmptyString, isRecord } from "./guards.js";
 
 /** LINE returns at most 15 keywords, chosen at random when the sticker has more. */
 export const MAX_STICKER_KEYWORDS = 15;
@@ -96,7 +96,7 @@ const readStickerId = (value: unknown, field: string): string => {
   if (typeof value !== "string" || !STICKER_ID_PATTERN.test(value)) {
     throw new ValidationError(
       "line",
-      `sticker.${field} must be a decimal ID from LINE's sticker definitions, got ${String(value)}`
+      `sticker.${field} must be a decimal ID from LINE's sticker definitions, got ${describeValue(value)}`
     );
   }
 
@@ -111,7 +111,7 @@ const rejectUnsendableResourceType = (value: unknown): void => {
   if (typeof value !== "string") {
     throw new ValidationError(
       "line",
-      `sticker.resourceType must be a string, got ${String(value)}`
+      `sticker.resourceType must be a string, got ${describeValue(value)}`
     );
   }
 

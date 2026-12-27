@@ -112,6 +112,11 @@ const { flow } = letrec<{ flow: TestNode; item: TestNode }>((tie) => ({
       type: constantFrom("blockquote"),
     }),
     record({
+      children: array(tie("flow"), { maxLength: 3 }),
+      identifier: token,
+      type: constantFrom("footnoteDefinition"),
+    }),
+    record({
       children: array(tie("item"), { maxLength: 3 }),
       ordered: constantFrom(true, false),
       type: constantFrom("list"),

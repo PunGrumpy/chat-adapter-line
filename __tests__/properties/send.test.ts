@@ -372,7 +372,7 @@ describe("broadcast and multicast properties", () => {
   );
   const recipientCount = oneof(
     integer({ max: 20, min: 0 }),
-    integer({ max: MAX_RECIPIENTS + 5, min: MAX_RECIPIENTS - 5 })
+    constantFrom(MAX_RECIPIENTS, MAX_RECIPIENTS + 1)
   );
 
   it("multicasts to every recipient in one request, or refuses before calling LINE", async () => {

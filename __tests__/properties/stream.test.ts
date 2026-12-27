@@ -90,6 +90,11 @@ const cut = (text: string, at: readonly number[]): string[] => {
 
 const cutPoints = array(integer({ max: 20_000, min: 0 }), { maxLength: 6 });
 
+const shortText = array(constantFrom("a", "Z", "ไทย", "😀", "👨‍👩‍👧"), {
+  maxLength: 20,
+  minLength: 1,
+}).map((units) => units.join(""));
+
 const markdownChunk = oneof(
   string({ unit: "grapheme" }),
   constantFrom(
@@ -126,7 +131,7 @@ describe("stream properties", () => {
       asyncProperty(
         oneof(
           { arbitrary: constant([]), weight: 2 },
-          { arbitrary: paragraphs(1), weight: 5 },
+          { arbitrary: shortText.map((text) => [text]), weight: 12 },
           { arbitrary: paragraphs(7), weight: 1 }
         ),
         cutPoints,

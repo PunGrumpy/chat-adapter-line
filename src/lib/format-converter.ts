@@ -42,7 +42,7 @@ export class LineFormatConverter extends BaseFormatConverter {
   }
 
   fromAst(ast: Root): string {
-    return renderSdkEmoji(this.renderBlocks(ast.children));
+    return this.renderBlocks(ast.children);
   }
 
   private renderBlocks(nodes: Content[]): string {
@@ -55,7 +55,7 @@ export class LineFormatConverter extends BaseFormatConverter {
   private nodeToText(node: Content): string {
     const convert = (child: Content): string => this.nodeToText(child);
 
-    if (isCodeNode(node) || isInlineCodeNode(node) || node.type === "html") {
+    if (isCodeNode(node) || isInlineCodeNode(node)) {
       return node.value;
     }
     if (node.type === "break") {
@@ -77,21 +77,25 @@ export class LineFormatConverter extends BaseFormatConverter {
       return this.renderLink(node, convert);
     }
     if (node.type === "image") {
-      return node.alt ? `${node.alt} (${node.url})` : node.url;
+      return renderSdkEmoji(node.alt ? `${node.alt} (${node.url})` : node.url);
     }
     if (node.type === "definition") {
-      return `[${node.label ?? node.identifier}]: ${node.url}`;
+      return renderSdkEmoji(`[${node.label ?? node.identifier}]: ${node.url}`);
     }
     if (node.type === "imageReference") {
-      return node.alt ?? "";
+      return renderSdkEmoji(node.alt ?? "");
     }
     if (node.type === "footnoteReference") {
-      return `[${node.label ?? node.identifier}]`;
+      return renderSdkEmoji(`[${node.label ?? node.identifier}]`);
     }
     if (node.type === "footnoteDefinition") {
-      return `[${node.label ?? node.identifier}]: ${this.renderBlocks(getNodeChildren(node))}`;
+      const label = renderSdkEmoji(`[${node.label ?? node.identifier}]`);
+      return `${label}: ${this.renderBlocks(getNodeChildren(node))}`;
     }
-    return this.defaultNodeToText(node, convert);
+    const rendered = this.defaultNodeToText(node, convert);
+    return getNodeChildren(node).length > 0
+      ? rendered
+      : renderSdkEmoji(rendered);
   }
 
   private renderLink(
@@ -99,10 +103,11 @@ export class LineFormatConverter extends BaseFormatConverter {
     convert: (child: Content) => string
   ): string {
     const label = getNodeChildren(node).map(convert).join("");
+    const url = renderSdkEmoji(node.url);
     if (label === "") {
-      return node.url;
+      return url;
     }
-    return isBareUrl(label, node.url) ? label : `${label} (${node.url})`;
+    return isBareUrl(label, url) ? label : `${label} (${url})`;
   }
 
   private renderTable(

@@ -41,7 +41,7 @@ export const parseInboundEmojis = (
     return [];
   }
 
-  const text = message.text ?? "";
+  const text = typeof message.text === "string" ? message.text : "";
   const emojis: LineEmoji[] = [];
 
   for (const entry of entries) {

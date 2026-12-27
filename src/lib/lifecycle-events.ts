@@ -14,9 +14,15 @@ const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "memberLeft",
 ]);
 
+const isSourceId = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === "string";
+
 export const isSource = (value: unknown): value is LineEventSource =>
   isRecord(value) &&
-  (value.type === "user" || value.type === "group" || value.type === "room");
+  (value.type === "user" || value.type === "group" || value.type === "room") &&
+  isSourceId(value.userId) &&
+  isSourceId(value.groupId) &&
+  isSourceId(value.roomId);
 
 /**
  * Recognizes a lifecycle event in a raw webhook payload.

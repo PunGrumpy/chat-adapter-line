@@ -21,6 +21,8 @@ import {
   BOT_USER_ID,
   createHarness,
   deliver,
+  hostile,
+  hostileEvent,
   inOrder,
   LIFECYCLE_TYPES,
   maybe,
@@ -138,6 +140,14 @@ const numbered = (
   array(delivery, { maxLength: MAX_EVENTS }).map((builders) =>
     builders.map((build, index) => build(index))
   );
+
+const fuzzedPayload = record(
+  {
+    destination: oneof(constant(BOT_USER_ID), hostile),
+    events: oneof(array(hostileEvent(), { maxLength: 5 }), hostile),
+  },
+  { requiredKeys: [] }
+);
 
 const signedBytes = oneof(
   uint8Array(),
@@ -266,6 +276,45 @@ describe("handleWebhook properties", () => {
         expect(response.status === 401).toBe(!isSameBody);
       }),
       { examples: [[Uint8Array.from([...UTF8_BOM, 0x7b, 0x7d])]] }
+    );
+  });
+
+  it("answers 200 to any signed JSON", async () => {
+    await assert(
+      asyncProperty(
+        oneof({ arbitrary: fuzzedPayload, weight: 4 }, jsonValue()),
+        boolean(),
+        async (payload, knowsBotId) => {
+          const harness = await createHarness({ knowsBotId });
+
+          const response = await harness.adapter.handleWebhook(
+            webhookRequest(JSON.stringify(payload))
+          );
+
+          expect(response.status).toBe(200);
+        }
+      ),
+      {
+        examples: [
+          [
+            {
+              events: [
+                {
+                  source: {
+                    type: "user",
+                    userId: { toString: null, valueOf: null },
+                  },
+                  timestamp: 1,
+                  type: "unsend",
+                  unsend: { messageId: "line-1" },
+                  webhookEventId: "event",
+                },
+              ],
+            },
+            true,
+          ],
+        ],
+      }
     );
   });
 

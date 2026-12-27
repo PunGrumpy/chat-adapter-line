@@ -1072,8 +1072,10 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     for (const handler of this.lifecycleHandlers) {
-      const task = this.runLifecycleHandler(handler, lifecycle);
-      options?.waitUntil?.(task);
+      this.dispatchSafely(threadId, () => {
+        const task = this.runLifecycleHandler(handler, lifecycle);
+        options?.waitUntil?.(task);
+      });
     }
 
     this.routeMemberJoined(lifecycle, channelId, options);
@@ -1090,17 +1092,19 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     const threadId = encodeThreadId(event.source.type, channelId, sourceId);
-    void this.chat.processMessageDeleted(
-      {
-        adapter: this,
-        channelId: threadId,
-        deletedAt: new Date(event.timestamp),
-        messageId: event.unsend.messageId,
-        raw: event,
-        threadId,
-      },
-      options
-    );
+    this.dispatchSafely(threadId, () => {
+      void this.chat?.processMessageDeleted?.(
+        {
+          adapter: this,
+          channelId: threadId,
+          deletedAt: new Date(event.timestamp),
+          messageId: event.unsend.messageId,
+          raw: event,
+          threadId,
+        },
+        options
+      );
+    });
   }
 
   /**
@@ -1132,10 +1136,24 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
     const channelId = lifecycle.threadId;
     for (const userId of userIds) {
-      this.chat.processMemberJoinedChannel(
-        { adapter: this, channelId, userId },
-        options
-      );
+      this.dispatchSafely(channelId, () => {
+        this.chat?.processMemberJoinedChannel(
+          { adapter: this, channelId, userId },
+          options
+        );
+      });
+    }
+  }
+
+  /**
+   * A dispatch can throw synchronously, as a host's `waitUntil` does outside
+   * its request scope. That must not cost the webhook its other events.
+   */
+  private dispatchSafely(threadId: string, dispatch: () => void): void {
+    try {
+      dispatch();
+    } catch (error) {
+      this.logger.error("Webhook dispatch failed", { error, threadId });
     }
   }
 

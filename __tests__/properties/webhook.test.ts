@@ -57,6 +57,21 @@ const threadOf = (entry: Dispatch): string => {
   );
 };
 
+const summarize = async (entry: Dispatch): Promise<unknown[]> => {
+  if (entry.kind === "message") {
+    const { id, threadId } = await entry.message;
+    return ["message", id, entry.threadId, threadId];
+  }
+  if (entry.kind === "lifecycle") {
+    const { isRedelivery, mode, threadId, webhookEventId } = entry.event;
+    return ["lifecycle", webhookEventId, threadId, mode, isRedelivery];
+  }
+  if (entry.kind === "joined") {
+    return ["joined", entry.event.channelId, entry.event.userId];
+  }
+  return [entry.kind, entry.event.messageId, entry.event.threadId];
+};
+
 interface Delivery {
   event: unknown;
   expected: unknown[][];
@@ -412,6 +427,75 @@ describe("handleWebhook properties", () => {
           );
         }
       )
+    );
+  });
+
+  it("answers 200 and dispatches everything when the host's waitUntil throws", async () => {
+    await assert(
+      asyncProperty(
+        numbered(validDelivery),
+        array(boolean(), { minLength: 1 }),
+        async (deliveries, throws) => {
+          const harness = await createHarness();
+          const alsoSeen: string[] = [];
+          harness.adapter.onLifecycleEvent(({ webhookEventId }) => {
+            alsoSeen.push(webhookEventId);
+          });
+          let calls = 0;
+
+          const response = await deliver(
+            harness,
+            deliveries.map(({ event }) => event),
+            {
+              waitUntil: () => {
+                calls += 1;
+                if (throws[calls % throws.length]) {
+                  throw new Error("called outside a request scope");
+                }
+              },
+            }
+          );
+
+          const expected = deliveries.flatMap((delivery) => delivery.expected);
+          expect(response.status).toBe(200);
+          await expect(
+            Promise.all(harness.dispatched.map(summarize))
+          ).resolves.toStrictEqual(expected);
+          expect(alsoSeen).toStrictEqual(
+            expected
+              .filter(([kind]) => kind === "lifecycle")
+              .map(([, id]) => id)
+          );
+        }
+      ),
+      {
+        examples: [
+          [
+            [
+              {
+                event: {
+                  deliveryContext: { isRedelivery: false },
+                  mode: "active",
+                  source: { roomId: "R1", type: "room" },
+                  timestamp: 1,
+                  type: "memberLeft",
+                  webhookEventId: "event-0",
+                },
+                expected: [
+                  [
+                    "lifecycle",
+                    "event-0",
+                    `line:${BOT_USER_ID}:room:R1`,
+                    "active",
+                    false,
+                  ],
+                ],
+              },
+            ],
+            [true],
+          ],
+        ],
+      }
     );
   });
 

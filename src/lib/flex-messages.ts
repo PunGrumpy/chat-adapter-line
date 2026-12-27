@@ -230,18 +230,25 @@ const toChartGrid = (chart: ChartNode["chart"]): Grid => {
     };
   }
 
+  const seriesPoints = chart.series.map(({ data }) => ({
+    data,
+    firstByLabel: new Map(
+      data.toReversed().map((point) => [point.label, point])
+    ),
+  }));
+
   return {
     align: ["left", ...chart.series.map((): ColumnAlignment => "right")],
     headers: [chart.xLabel ?? "", ...chart.series.map(({ name }) => name)],
     note: chart.yLabel,
     rows: chart.categories.map((category, index) => [
       category,
-      ...chart.series.map(({ data }) => {
+      ...seriesPoints.map(({ data, firstByLabel }) => {
         // Categories may repeat, so a point is matched by position first.
         const point =
           data[index]?.label === category
             ? data[index]
-            : data.find(({ label }) => label === category);
+            : firstByLabel.get(category);
         return point === undefined ? "" : String(point.value);
       }),
     ]),

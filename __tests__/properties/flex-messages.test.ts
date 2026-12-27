@@ -3,6 +3,7 @@ import type { CardElement } from "chat";
 import {
   array,
   assert,
+  constant,
   constantFrom,
   integer,
   jsonValue,
@@ -10,8 +11,10 @@ import {
   option,
   property,
   record,
+  shuffledSubarray,
   string,
   tuple,
+  uniqueArray,
 } from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -257,6 +260,56 @@ describe("buildFlexMessage properties", () => {
           expect(body?.contents.flatMap(textsIn)).toStrictEqual(
             cases.flatMap(([{ texts }]) => texts)
           );
+        }
+      )
+    );
+  });
+
+  it("shows each category's own value whatever order its points come in", async () => {
+    await assert(
+      property(
+        uniqueArray(plainText, { maxLength: 6, minLength: 1 }).chain(
+          (categories) =>
+            tuple(
+              constant(categories),
+              shuffledSubarray(categories.map((_, index) => index))
+            )
+        ),
+        ([categories, order]) => {
+          const { body } = bubbleOf(
+            buildFlexMessage(
+              cardOf({
+                chart: {
+                  categories,
+                  series: [
+                    {
+                      data: [
+                        ...order.map((value) => ({
+                          label: categories[value],
+                          value,
+                        })),
+                        ...categories.map(() => ({ label: "", value: -1 })),
+                        ...categories
+                          .filter((_, index) => order.includes(index))
+                          .map((label) => ({ label, value: -1 })),
+                      ],
+                      name: "s",
+                    },
+                  ],
+                  type: "bar",
+                },
+                title: "",
+                type: "chart",
+              })
+            )
+          );
+
+          expect(body?.contents.flatMap(textsIn)).toStrictEqual([
+            "s",
+            ...categories.flatMap((category, index) =>
+              order.includes(index) ? [category, String(index)] : [category]
+            ),
+          ]);
         }
       )
     );

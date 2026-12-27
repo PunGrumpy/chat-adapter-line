@@ -6,6 +6,7 @@ import {
   constant,
   constantFrom,
   integer,
+  jsonValue,
   oneof,
   record,
   string,
@@ -27,9 +28,11 @@ import {
   source,
   threadIdOf,
   timestamp,
+  webhookRequest,
 } from "./line-webhook.js";
 
 const MAX_EVENTS = 12;
+const UTF8_BOM = [0xef, 0xbb, 0xbf];
 const MAX_POSTBACK_PART = 20;
 
 interface Delivery {
@@ -136,6 +139,17 @@ const numbered = (
     builders.map((build, index) => build(index))
   );
 
+const signedBytes = oneof(
+  uint8Array(),
+  jsonValue().map((value) => Buffer.from(JSON.stringify(value))),
+  jsonValue().map((value) =>
+    Buffer.from([...UTF8_BOM, ...Buffer.from(JSON.stringify(value))])
+  ),
+  uint8Array().map((bytes) =>
+    Buffer.concat([Buffer.from('{"events":[],"x":"'), bytes, Buffer.from('"}')])
+  )
+).map((bytes) => Uint8Array.from(bytes));
+
 const postbackEvent = (
   data: string,
   from: LineEventSource,
@@ -150,6 +164,15 @@ const postbackEvent = (
   type: "postback",
   webhookEventId: "event",
 });
+
+const isJson = (bytes: Uint8Array): boolean => {
+  try {
+    JSON.parse(new TextDecoder().decode(bytes));
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 describe("handleWebhook properties", () => {
   afterAll(() => {
@@ -213,6 +236,36 @@ describe("handleWebhook properties", () => {
           ]);
         }
       )
+    );
+  });
+
+  it("verifies the signature over the exact bytes LINE sent", async () => {
+    await assert(
+      asyncProperty(signedBytes, async (bytes) => {
+        const { adapter } = await createHarness();
+
+        const response = await adapter.handleWebhook(webhookRequest(bytes));
+
+        expect(response.status).toBe(isJson(bytes) ? 200 : 400);
+      }),
+      { examples: [[Uint8Array.from([...UTF8_BOM, 0x7b, 0x7d])]] }
+    );
+  });
+
+  it("refuses the signature of bytes that only decode to the same text", async () => {
+    await assert(
+      asyncProperty(signedBytes, async (bytes) => {
+        const { adapter } = await createHarness();
+        const signature = sign(new TextDecoder().decode(bytes));
+        const isSameBody = signature === sign(bytes);
+
+        const response = await adapter.handleWebhook(
+          webhookRequest(bytes, signature)
+        );
+
+        expect(response.status === 401).toBe(!isSameBody);
+      }),
+      { examples: [[Uint8Array.from([...UTF8_BOM, 0x7b, 0x7d])]] }
     );
   });
 

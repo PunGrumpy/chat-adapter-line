@@ -153,7 +153,7 @@ const countUploads = (
 type SendResult = Partial<LineRawMessage>;
 
 const verifySignature = (
-  body: string,
+  body: Uint8Array,
   signature: string | null,
   channelSecret: string
 ): boolean => {
@@ -904,7 +904,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     options?: WebhookOptions
   ): Promise<Response> {
     const signature = request.headers.get("x-line-signature");
-    const body = await request.text();
+    const body = new Uint8Array(await request.arrayBuffer());
 
     if (!verifySignature(body, signature, this.channelSecret)) {
       this.logger.warn(
@@ -913,7 +913,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return new Response("Invalid signature", { status: 401 });
     }
 
-    const payload = parseWebhookPayload(body);
+    const payload = parseWebhookPayload(new TextDecoder().decode(body));
     if (payload === "invalid") {
       return new Response("Invalid JSON", { status: 400 });
     }

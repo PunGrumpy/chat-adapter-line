@@ -40,7 +40,7 @@ import {
   isNonEmptyString,
   isPositiveInteger,
   isRecord,
-  isTimestamp,
+  isDateTimestamp,
 } from "./lib/guards.js";
 import {
   isLifecycleEvent,
@@ -1142,10 +1142,6 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
   }
 
-  /**
-   * A dispatch can throw synchronously, as a host's `waitUntil` does outside
-   * its request scope. That must not cost the webhook its other events.
-   */
   private dispatchSafely(threadId: string, dispatch: () => void): void {
     try {
       dispatch();
@@ -2109,13 +2105,10 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       sourceId,
       requestedAt
     );
-    // A request that outlasts the cooldown is still in flight here.
-    const unsettled = Promise.all([
-      this.loadingAnimationsInFlight.get(threadId),
-      request,
-    ]);
-    this.loadingAnimationsInFlight.set(threadId, unsettled);
-    void this.forgetLoadingAnimationWhenSettled(threadId, unsettled);
+    const earlierRequests = this.loadingAnimationsInFlight.get(threadId);
+    const allRequests = Promise.all([earlierRequests, request]);
+    this.loadingAnimationsInFlight.set(threadId, allRequests);
+    void this.forgetLoadingAnimationWhenSettled(threadId, allRequests);
     return Promise.resolve();
   }
 

@@ -5,8 +5,7 @@ const SPACE = " ";
 
 const MAX_SINGLE_UNIT_CODE_POINT = 65_535;
 
-// Enough text past a cut for the dictionary-based Thai and CJK word breaks.
-const SEGMENT_LOOKAHEAD = 64;
+const WORD_BREAK_LOOKAHEAD = 64;
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -33,20 +32,20 @@ const findBreak = (text: string, offset: number, limit: number): Break => {
     }
   }
 
-  // Segmenting the whole text here would rescan an unspaced run on every cut.
-  const nearby = text.slice(offset, windowEnd + SEGMENT_LOOKAHEAD);
-  const graphemes = segmentGraphemes(nearby);
+  const segmentedWindow = text.slice(offset, windowEnd + WORD_BREAK_LOOKAHEAD);
+  const graphemes = segmentGraphemes(segmentedWindow);
 
-  let space = nearby.lastIndexOf(SPACE, limit);
+  let space = segmentedWindow.lastIndexOf(SPACE, limit);
   while (offset + space >= minEnd) {
     if (graphemes.containing(space)?.segment === SPACE) {
       const index = offset + space;
       return { end: index, nextStart: index + SPACE.length };
     }
-    space = nearby.lastIndexOf(SPACE, space - 1);
+    space = segmentedWindow.lastIndexOf(SPACE, space - 1);
   }
 
-  const wordStart = wordSegmenter.segment(nearby).containing(limit)?.index ?? 0;
+  const wordStart =
+    wordSegmenter.segment(segmentedWindow).containing(limit)?.index ?? 0;
   const wordEnd = offset + (graphemes.containing(wordStart)?.index ?? 0);
   if (wordEnd >= minEnd) {
     return { end: wordEnd, nextStart: wordEnd };

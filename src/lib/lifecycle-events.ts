@@ -3,7 +3,7 @@ import type {
   LineLifecycleEvent,
   LineLifecycleRawEvent,
 } from "../types.js";
-import { isNonEmptyString, isRecord, isTimestamp } from "./guards.js";
+import { isNonEmptyString, isRecord, isDateTimestamp } from "./guards.js";
 
 const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "follow",
@@ -37,7 +37,7 @@ export const isLifecycleEvent = (
   typeof event.type === "string" &&
   LIFECYCLE_EVENT_TYPES.has(event.type) &&
   isSource(event.source) &&
-  isTimestamp(event.timestamp) &&
+  isDateTimestamp(event.timestamp) &&
   typeof event.webhookEventId === "string";
 
 const readMembers = (members: unknown): string[] | undefined => {

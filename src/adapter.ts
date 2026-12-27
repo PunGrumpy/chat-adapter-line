@@ -784,7 +784,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     LOADING_ANIMATION_COOLDOWN_MS,
     MAX_CACHED_THREADS
   );
-  private loadingAnimationsInFlight = new Map<string, Promise<void>>();
+  private loadingAnimationsInFlight = new Map<string, Promise<unknown>>();
   private replyTokens = new ReplyTokenStore();
   private lifecycleHandlers = new Set<LineLifecycleHandler>();
 
@@ -2082,8 +2082,13 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       sourceId,
       requestedAt
     );
-    this.loadingAnimationsInFlight.set(threadId, request);
-    void this.forgetLoadingAnimationWhenSettled(threadId, request);
+    // A request that outlasts the cooldown is still in flight here.
+    const unsettled = Promise.all([
+      this.loadingAnimationsInFlight.get(threadId),
+      request,
+    ]);
+    this.loadingAnimationsInFlight.set(threadId, unsettled);
+    void this.forgetLoadingAnimationWhenSettled(threadId, unsettled);
     return Promise.resolve();
   }
 
@@ -2110,7 +2115,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
   private async forgetLoadingAnimationWhenSettled(
     threadId: string,
-    request: Promise<void>
+    request: Promise<unknown>
   ): Promise<void> {
     await request;
     if (this.loadingAnimationsInFlight.get(threadId) === request) {

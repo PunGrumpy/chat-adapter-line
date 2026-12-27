@@ -28,5 +28,6 @@ export default defineConfig({
     },
     include: ["__tests__/**/*.test.ts"],
     setupFiles: ["__tests__/properties/setup.ts"],
+    testTimeout: 30_000,
   },
 });

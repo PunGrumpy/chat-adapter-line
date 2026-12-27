@@ -279,7 +279,12 @@ const parseWebhookPayload = (
 
 const hasValidEventPayload = (event: Record<string, unknown>): boolean => {
   if (event.type === "message") {
-    return isRecord(event.message) && typeof event.message.type === "string";
+    return (
+      isRecord(event.message) &&
+      typeof event.message.type === "string" &&
+      (event.message.text === undefined ||
+        typeof event.message.text === "string")
+    );
   }
   if (event.type === "postback") {
     return isRecord(event.postback) && typeof event.postback.data === "string";

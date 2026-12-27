@@ -32,10 +32,18 @@ import {
   timestamp,
   webhookRequest,
 } from "./line-webhook.js";
+import type { Harness } from "./line-webhook.js";
 
 const MAX_EVENTS = 12;
 const UTF8_BOM = [0xef, 0xbb, 0xbf];
 const MAX_POSTBACK_PART = 20;
+
+const settledMessages = (harness: Harness) =>
+  Promise.all(
+    harness.dispatched.flatMap((entry) =>
+      entry.kind === "message" ? [entry.message] : []
+    )
+  );
 
 interface Delivery {
   event: unknown;
@@ -347,6 +355,52 @@ describe("handleWebhook properties", () => {
           );
         });
       })
+    );
+  });
+
+  it("parses every dispatched message into well-typed fields on its own thread", async () => {
+    await assert(
+      asyncProperty(
+        array(hostileEvent(["message"]), { maxLength: 4, minLength: 1 }),
+        async (events) => {
+          const harness = await createHarness();
+          await deliver(harness, events);
+
+          const messages = await settledMessages(harness);
+
+          for (const message of messages) {
+            const { source: from } = message.raw;
+            expect(message.threadId).toBe(threadIdOf(from));
+            expect({
+              id: typeof message.id,
+              text: typeof message.text,
+              userId: typeof message.author.userId,
+            }).toStrictEqual({
+              id: "string",
+              text: "string",
+              userId: "string",
+            });
+            expect(() => message.metadata.dateSent.toISOString()).not.toThrow();
+          }
+        }
+      ),
+      {
+        examples: [
+          [
+            [
+              {
+                mode: "active",
+                replyToken: "token",
+                source: { type: "user", userId: "U1" },
+                timestamp: 1,
+                webhookEventId: "event",
+                message: { text: 0, type: "text" },
+                type: "message",
+              },
+            ],
+          ],
+        ],
+      }
     );
   });
 

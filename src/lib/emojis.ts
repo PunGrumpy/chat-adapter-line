@@ -114,7 +114,7 @@ const validateSegment = (segment: LineEmojiSegment, text: string): void => {
   }
 };
 
-export const MAX_EMOJI_PER_MESSAGE = 20;
+const MAX_EMOJI_PER_MESSAGE = 20;
 
 export const normalizeEmojiSegments = (
   text: string,

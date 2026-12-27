@@ -268,14 +268,17 @@ const readLinkUrl = (url: string): string => {
     );
   }
 
-  if (parsed.href.length > MAX_URI_LENGTH) {
+  // `href` leaves spaces alone in a `tel:` or `line:` URL without a host.
+  const href = parsed.href.replaceAll(" ", "%20");
+
+  if (href.length > MAX_URI_LENGTH) {
     throw new ValidationError(
       "line",
       `Link button URL must be at most ${MAX_URI_LENGTH} characters once percent-encoded`
     );
   }
 
-  return parsed.href;
+  return href;
 };
 
 const toButtonStyle = (

@@ -92,23 +92,25 @@ export const serializePostbackData = (id: string, value?: string): string => {
   return serialized;
 };
 
+const SERIALIZED_POSTBACK_PATTERN = /^id=[^&]+(?:&v=[^&]*)?$/u;
+
 /**
  * Deserializes a URL-encoded string back into an ID and value.
- * Returns null when the data has no parseable `id` parameter.
+ * Returns null for data that `serializePostbackData` did not write.
  */
 export const deserializePostbackData = (
   data: string
 ): { id: string; value?: string } | null => {
-  try {
-    const params = new URLSearchParams(data);
-    const id = params.get("id");
-    if (!id) {
-      return null;
-    }
-    return { id, value: params.get("v") || undefined };
-  } catch {
+  if (!SERIALIZED_POSTBACK_PATTERN.test(data)) {
     return null;
   }
+
+  const params = new URLSearchParams(data);
+  const id = params.get("id");
+  if (!id) {
+    return null;
+  }
+  return { id, value: params.get("v") || undefined };
 };
 
 type FlexTextOptions = Partial<Omit<messagingApi.FlexText, "text" | "type">>;

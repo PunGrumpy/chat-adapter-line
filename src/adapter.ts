@@ -296,12 +296,9 @@ const isLineEvent = (event: unknown): event is LineEvent =>
   isRecord(event) &&
   hasValidEventPayload(event) &&
   isSource(event.source) &&
-  isTimestamp(event.timestamp) &&
+  isDateTimestamp(event.timestamp) &&
   isNonEmptyString(event.replyToken) &&
   typeof event.webhookEventId === "string";
-
-/** The `id=…&v=…` form `serializePostbackData` writes. */
-const BUTTON_POSTBACK_PATTERN = /^id=[^&]+(?:&v=[^&]*)?$/u;
 
 const getMimeType = (kind: LineMediaMetadata["kind"]): string => {
   if (kind === "image") {
@@ -1178,9 +1175,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     options?: WebhookOptions
   ): void {
     const { data, params } = event.postback;
-    const encoded = BUTTON_POSTBACK_PATTERN.test(data)
-      ? deserializePostbackData(data)
-      : null;
+    const encoded = deserializePostbackData(data);
     const picked = [params?.datetime, params?.date, params?.time].find(
       isNonEmptyString
     );

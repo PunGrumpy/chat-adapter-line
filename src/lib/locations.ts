@@ -2,7 +2,7 @@ import { ValidationError } from "@chat-adapter/shared";
 import type { messagingApi } from "@line/bot-sdk";
 
 import type { LineLocation, LineMessageEvent } from "../types.js";
-import { isNonEmptyString, isRecord } from "./guards.js";
+import { describeValue, isNonEmptyString, isRecord } from "./guards.js";
 
 const MAX_LOCATION_TEXT_LENGTH = 100;
 
@@ -78,7 +78,7 @@ const readCoordinate = (
   if (!isCoordinate(value, limit)) {
     throw new ValidationError(
       "line",
-      `location.${field} must be a number between -${limit} and ${limit}, got ${String(value)}`
+      `location.${field} must be a number between -${limit} and ${limit}, got ${describeValue(value)}`
     );
   }
 

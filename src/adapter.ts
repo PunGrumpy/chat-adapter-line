@@ -396,18 +396,26 @@ const YEARS_PER_CENTURY = 100;
 const MAX_HOUR = 23;
 const MAX_MINUTE_OR_SECOND = 59;
 
-const resolveRfc850Year = (twoDigitYear: number, nowMs: number): number => {
-  const currentYear = new Date(nowMs).getUTCFullYear();
-  const century =
-    Math.floor(currentYear / YEARS_PER_CENTURY) * YEARS_PER_CENTURY;
-  const candidate = century + twoDigitYear;
-  if (candidate - currentYear > RFC850_WINDOW_YEARS) {
-    return candidate - YEARS_PER_CENTURY;
+// RFC 9110: a date more than 50 years ahead means the most recent past year
+// with the same two digits.
+const resolveRfc850Year = (
+  twoDigitYear: number,
+  nowMs: number,
+  dateIn: (year: number) => Date
+): number => {
+  const latest = new Date(nowMs);
+  const currentYear = latest.getUTCFullYear();
+  latest.setUTCFullYear(currentYear + RFC850_WINDOW_YEARS);
+
+  let year =
+    currentYear -
+    (currentYear % YEARS_PER_CENTURY) +
+    YEARS_PER_CENTURY +
+    twoDigitYear;
+  while (dateIn(year) > latest) {
+    year -= YEARS_PER_CENTURY;
   }
-  if (candidate - currentYear <= -RFC850_WINDOW_YEARS) {
-    return candidate + YEARS_PER_CENTURY;
-  }
-  return candidate;
+  return year;
 };
 
 const matchHttpDate = (
@@ -437,7 +445,6 @@ const parseHttpDate = (value: string, nowMs: number): number => {
   const month = HTTP_MONTHS[matched.groups.month];
   const day = Number(matched.groups.day.trim());
   const rawYear = Number(matched.groups.year);
-  const year = matched.isRfc850 ? resolveRfc850Year(rawYear, nowMs) : rawYear;
   const hour = Number(matched.groups.hour);
   const minute = Number(matched.groups.minute);
   const second = Number(matched.groups.second);
@@ -452,9 +459,16 @@ const parseHttpDate = (value: string, nowMs: number): number => {
     return Number.NaN;
   }
 
-  const date = new Date(0);
-  date.setUTCFullYear(year, month, day);
-  date.setUTCHours(hour, minute, second, 0);
+  const dateIn = (year: number): Date => {
+    const inYear = new Date(0);
+    inYear.setUTCFullYear(year, month, day);
+    inYear.setUTCHours(hour, minute, second, 0);
+    return inYear;
+  };
+  const year = matched.isRfc850
+    ? resolveRfc850Year(rawYear, nowMs, dateIn)
+    : rawYear;
+  const date = dateIn(year);
 
   if (
     date.getUTCFullYear() !== year ||

@@ -33,7 +33,6 @@ import {
   DM_THREAD,
   GROUP_THREAD,
   inBatches,
-  inOrder,
   invalidReplyToken,
   unmergeableParagraphs,
   receive,
@@ -44,6 +43,7 @@ import {
   USER_ID,
 } from "./fake-line.js";
 import type { LineRequest } from "./fake-line.js";
+import { inOrder } from "./line-webhook.js";
 
 const PUSH = "/v2/bot/message/push";
 const REPLY = "/v2/bot/message/reply";

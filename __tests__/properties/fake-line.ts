@@ -1,14 +1,12 @@
-import crypto from "node:crypto";
-
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { array, integer } from "fast-check";
 import type { Arbitrary } from "fast-check";
 import { vi } from "vite-plus/test";
 
 import { LineAdapter } from "../../src/adapter.js";
+import { CHANNEL_SECRET, webhookRequest } from "./line-webhook.js";
 
 const BOT_USER_ID = "Ubot";
-const CHANNEL_SECRET = "test-secret";
 
 export const USER_ID = `U${"1".repeat(32)}`;
 export const DM_THREAD = `line:${BOT_USER_ID}:user:${USER_ID}`;
@@ -97,17 +95,7 @@ export const receive = async (
       webhookEventId: `event-${replyToken}`,
     })),
   });
-  const signature = crypto
-    .createHmac("SHA256", CHANNEL_SECRET)
-    .update(body)
-    .digest("base64");
-  await adapter.handleWebhook(
-    new Request("https://example.com/webhook", {
-      body,
-      headers: { "x-line-signature": signature },
-      method: "POST",
-    })
-  );
+  await adapter.handleWebhook(webhookRequest(body));
 };
 
 export const settle = async (task: Promise<unknown>): Promise<unknown> => {
@@ -117,18 +105,6 @@ export const settle = async (task: Promise<unknown>): Promise<unknown> => {
   } catch (error) {
     return error;
   }
-};
-
-export const inOrder = async <T>(
-  items: readonly T[],
-  visit: (item: T) => Promise<unknown>
-): Promise<void> => {
-  const [item, ...rest] = items;
-  if (item === undefined) {
-    return;
-  }
-  await visit(item);
-  await inOrder(rest, visit);
 };
 
 export const unmergeableParagraphs = (maxLength: number): Arbitrary<string[]> =>

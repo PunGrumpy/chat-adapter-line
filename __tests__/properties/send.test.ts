@@ -120,7 +120,13 @@ const step = oneof(
       constantFrom(TOKEN_USABLE_MS - 1, TOKEN_USABLE_MS)
     ),
   }),
-  record({ kind: constant("send" as const), parts: paragraphs(12) })
+  record({
+    kind: constant("send" as const),
+    parts: oneof(
+      { arbitrary: constant([]), weight: 1 },
+      { arbitrary: paragraphs(12), weight: 4 }
+    ),
+  })
 );
 
 interface ExpectedRequest {
@@ -148,7 +154,11 @@ describe("send batching properties", () => {
   it("delivers every message once, in order, at most five to a request", async () => {
     await assert(
       asyncProperty(threadId, paragraphs(23), async (thread, parts) => {
-        const { adapter, requests } = await startFakeLine();
+        let answers = 0;
+        const { adapter, requests } = await startFakeLine(() => {
+          answers += 1;
+          return accepted(`sent-${answers}`);
+        });
 
         const sent = await adapter.postMessage(thread, parts.join("\n\n"));
 
@@ -268,8 +278,9 @@ describe("reply token properties", () => {
                 break;
               }
             }
+            const refusal = last === "accepted" ? undefined : ERROR_FOR[last];
             expect(errorClassOf(error)).toBe(
-              last === "accepted" ? undefined : ERROR_FOR[last]
+              action.parts.length === 0 ? ValidationError : refusal
             );
           });
 

@@ -124,7 +124,7 @@ describe("stream properties", () => {
   it("sends exactly the text it read, in order, however the stream is cut and however it ends", async () => {
     await assert(
       asyncProperty(
-        oneof(constant([]), paragraphs(7)),
+        oneof(constant([]), paragraphs(2), paragraphs(6)),
         cutPoints,
         constantFrom<Ending[]>("abort", "abort-then-fail", "fail", "finish"),
         boolean(),

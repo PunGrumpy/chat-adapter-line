@@ -517,5 +517,44 @@ describe("handleWebhook properties", () => {
         }
       );
     });
+
+    it("never hands an action a value that is not a string", async () => {
+      await assert(
+        asyncProperty(
+          array(hostileEvent(["postback"]), { maxLength: 4, minLength: 1 }),
+          async (events) => {
+            const harness = await createHarness();
+            await deliver(harness, events);
+
+            const types = harness.dispatched.flatMap((entry) =>
+              entry.kind === "action"
+                ? [
+                    typeof entry.event.actionId,
+                    typeof (entry.event.value ?? ""),
+                  ]
+                : []
+            );
+            expect(types.filter((type) => type !== "string")).toStrictEqual([]);
+          }
+        ),
+        {
+          examples: [
+            [
+              [
+                {
+                  mode: "active",
+                  replyToken: "token",
+                  source: { type: "user", userId: "U1" },
+                  timestamp: 1,
+                  webhookEventId: "event",
+                  postback: { data: "", params: { date: [] } },
+                  type: "postback",
+                },
+              ],
+            ],
+          ],
+        }
+      );
+    });
   });
 });

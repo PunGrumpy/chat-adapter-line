@@ -1146,6 +1146,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const encoded = BUTTON_POSTBACK_PATTERN.test(data)
       ? deserializePostbackData(data)
       : null;
+    const picked = [params?.datetime, params?.date, params?.time].find(
+      isNonEmptyString
+    );
     const userId = event.source.userId ?? "unknown";
 
     this.chat?.processAction(
@@ -1162,8 +1165,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
           userId,
           userName: userId,
         },
-        value:
-          params?.datetime ?? params?.date ?? params?.time ?? encoded?.value,
+        value: picked ?? encoded?.value,
       },
       options
     );

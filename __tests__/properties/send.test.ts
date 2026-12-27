@@ -35,7 +35,7 @@ import {
   inBatches,
   inOrder,
   invalidReplyToken,
-  paragraphs,
+  unmergeableParagraphs,
   receive,
   refused,
   settle,
@@ -124,7 +124,7 @@ const step = oneof(
     kind: constant("send" as const),
     parts: oneof(
       { arbitrary: constant([]), weight: 1 },
-      { arbitrary: paragraphs(12), weight: 4 }
+      { arbitrary: unmergeableParagraphs(12), weight: 4 }
     ),
   })
 );
@@ -153,44 +153,52 @@ describe("send batching properties", () => {
 
   it("delivers every message once, in order, at most five to a request", async () => {
     await assert(
-      asyncProperty(threadId, paragraphs(23), async (thread, parts) => {
-        let answers = 0;
-        const { adapter, requests } = await startFakeLine(() => {
-          answers += 1;
-          return accepted(`sent-${answers}`);
-        });
+      asyncProperty(
+        threadId,
+        unmergeableParagraphs(23),
+        async (thread, parts) => {
+          let answers = 0;
+          const { adapter, requests } = await startFakeLine(() => {
+            answers += 1;
+            return accepted(`sent-${answers}`);
+          });
 
-        const sent = await adapter.postMessage(thread, parts.join("\n\n"));
+          const sent = await adapter.postMessage(thread, parts.join("\n\n"));
 
-        expect(requests.map(textsOf)).toStrictEqual(inBatches(parts));
-        expect(sent.id).toBe("sent-1");
-      })
+          expect(requests.map(textsOf)).toStrictEqual(inBatches(parts));
+          expect(sent.id).toBe("sent-1");
+        }
+      )
     );
   });
 
   it("quotes from the first message only", async () => {
     await assert(
-      asyncProperty(paragraphs(12), boolean(), async (parts, known) => {
-        const { adapter, requests } = await startFakeLine();
-        const target = await adapter.postMessage(DM_THREAD, "target");
-        requests.length = 0;
+      asyncProperty(
+        unmergeableParagraphs(12),
+        boolean(),
+        async (parts, known) => {
+          const { adapter, requests } = await startFakeLine();
+          const target = await adapter.postMessage(DM_THREAD, "target");
+          requests.length = 0;
 
-        await adapter.reply(
-          DM_THREAD,
-          known ? target.id : "unknown",
-          parts.join("\n\n")
-        );
+          await adapter.reply(
+            DM_THREAD,
+            known ? target.id : "unknown",
+            parts.join("\n\n")
+          );
 
-        const quotes = requests.flatMap(({ body }) =>
-          body.messages.map(({ quoteToken }) => quoteToken)
-        );
-        expect(quotes).toStrictEqual(
-          parts.map((_, index) =>
-            known && index === 0 ? "quote-sent-1" : undefined
-          )
-        );
-        expect(requests.flatMap(textsOf)).toStrictEqual(parts);
-      })
+          const quotes = requests.flatMap(({ body }) =>
+            body.messages.map(({ quoteToken }) => quoteToken)
+          );
+          expect(quotes).toStrictEqual(
+            parts.map((_, index) =>
+              known && index === 0 ? "quote-sent-1" : undefined
+            )
+          );
+          expect(requests.flatMap(textsOf)).toStrictEqual(parts);
+        }
+      )
     );
   });
 });
@@ -294,7 +302,7 @@ describe("reply token properties", () => {
     await assert(
       asyncProperty(
         scheduler(),
-        array(oneof(constant("receive" as const), paragraphs(7)), {
+        array(oneof(constant("receive" as const), unmergeableParagraphs(7)), {
           maxLength: 8,
         }),
         array(outcome, { maxLength: 12 }),

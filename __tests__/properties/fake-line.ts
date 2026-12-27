@@ -131,11 +131,7 @@ export const inOrder = async <T>(
   await inOrder(rest, visit);
 };
 
-/**
- * Paragraphs of at least half the text limit, so no two fit in one LINE
- * message and a post of N paragraphs is exactly N messages.
- */
-export const paragraphs = (maxLength: number): Arbitrary<string[]> =>
+export const unmergeableParagraphs = (maxLength: number): Arbitrary<string[]> =>
   array(integer({ max: LINE_TEXT_LIMIT, min: LINE_TEXT_LIMIT / 2 }), {
     maxLength,
     minLength: 1,

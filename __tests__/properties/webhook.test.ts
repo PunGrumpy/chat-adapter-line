@@ -75,8 +75,7 @@ const summarize = async (entry: Dispatch): Promise<unknown[]> => {
 interface Delivery {
   event: unknown;
   expected: unknown[][];
-  /** The reply token this event must leave behind for the thread, if any. */
-  token?: string;
+  storedReplyToken?: string;
   threadId?: string;
 }
 
@@ -126,7 +125,7 @@ const validDelivery = record({
       },
       expected: isFresh ? [["message", id, threadId, threadId]] : [],
       threadId,
-      token: isFresh ? token : undefined,
+      storedReplyToken: isFresh ? token : undefined,
     };
   }
   if (spec.type === "postback") {
@@ -134,7 +133,7 @@ const validDelivery = record({
       event: { ...base, postback: { data: "id=button" }, replyToken: token },
       expected: isFresh ? [["action", id, threadId]] : [],
       threadId,
-      token: isFresh ? token : undefined,
+      storedReplyToken: isFresh ? token : undefined,
     };
   }
   if (spec.type === "unsend") {
@@ -165,11 +164,10 @@ const validDelivery = record({
       ...welcomed.map((userId) => ["joined", threadId, userId]),
     ],
     threadId,
-    token: issuesToken && isFresh ? token : undefined,
+    storedReplyToken: issuesToken && isFresh ? token : undefined,
   };
 });
 
-/** A well-formed active event with one required field broken. */
 const malformedDelivery = tuple(
   constantFrom("message", "postback", "unsend", ...LIFECYCLE_TYPES),
   oneof(
@@ -508,12 +506,14 @@ describe("handleWebhook properties", () => {
           deliveries.map(({ event }) => event)
         );
         const threads = new Map<string, string[]>();
-        for (const { threadId, token } of deliveries) {
+        for (const { threadId, storedReplyToken } of deliveries) {
           if (threadId !== undefined) {
             const tokens = threads.get(threadId) ?? [];
             threads.set(
               threadId,
-              token === undefined ? tokens : [token, ...tokens]
+              storedReplyToken === undefined
+                ? tokens
+                : [storedReplyToken, ...tokens]
             );
           }
         }

@@ -18,7 +18,7 @@ import {
   DM_THREAD,
   GROUP_THREAD,
   inBatches,
-  paragraphs,
+  unmergeableParagraphs,
   receive,
   refused,
   settle,
@@ -132,7 +132,7 @@ describe("stream properties", () => {
         oneof(
           { arbitrary: constant([]), weight: 2 },
           { arbitrary: shortText.map((text) => [text]), weight: 12 },
-          { arbitrary: paragraphs(7), weight: 1 }
+          { arbitrary: unmergeableParagraphs(7), weight: 1 }
         ),
         cutPoints,
         constantFrom<Ending[]>("abort", "abort-then-fail", "fail", "finish"),
@@ -191,7 +191,7 @@ describe("stream properties", () => {
 
   it("reads and sends nothing when the signal has already fired, and keeps the reply token", async () => {
     await assert(
-      asyncProperty(paragraphs(3), async (parts) => {
+      asyncProperty(unmergeableParagraphs(3), async (parts) => {
         const { adapter, requests } = await startFakeLine();
         await receive(adapter, ["token-1"]);
         const { reads, stream } = streamOf(parts);

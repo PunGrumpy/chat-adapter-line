@@ -81,7 +81,6 @@ const silentLogger = {
   warn: () => {},
 } as Logger;
 
-/** The real adapter and LINE client, with only `fetch` and the Chat replaced. */
 export const createHarness = async (
   options: { knowsBotId?: boolean } = {}
 ): Promise<Harness> => {
@@ -202,7 +201,6 @@ export const timestamp: Arbitrary<number> = date({
   noInvalidDate: true,
 }).map((sentAt) => sentAt.getTime());
 
-/** Any JSON, weighted towards the values that break naive field reads. */
 export const hostile: Arbitrary<unknown> = oneof(
   jsonValue(),
   constantFrom<unknown[]>(
@@ -276,7 +274,6 @@ const hostileMessage: Arbitrary<unknown> = mostly(
   )
 );
 
-/** An event of a known type whose every field may be absent or any JSON. */
 export const hostileEvent = (
   types: readonly string[] = [
     "message",
@@ -320,7 +317,6 @@ export const hostileEvent = (
 export const maybe = <T>(value: Arbitrary<T>): Arbitrary<T | undefined> =>
   option(value, { nil: undefined });
 
-/** Awaits each visit before the next, for sends whose order matters. */
 export const inOrder = async <T>(
   items: readonly T[],
   visit: (item: T, index: number) => Promise<unknown>,

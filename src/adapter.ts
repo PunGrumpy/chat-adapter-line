@@ -934,11 +934,14 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return new Response("OK", { status: 200 });
     }
 
-    if (this.channelId === null && isNonEmptyString(payload.destination)) {
-      this.channelId = payload.destination;
-    }
-
     const channelId = this.channelId ?? payload.destination;
+    if (channelId === "") {
+      this.logger.warn(
+        "LINE webhook ignored: it names no destination and the bot's user ID is not known yet, so its events belong to no thread"
+      );
+      return new Response("OK", { status: 200 });
+    }
+    this.channelId = channelId;
 
     for (const event of payload.events) {
       if (isLifecycleEvent(event)) {

@@ -17,6 +17,7 @@ import type { Arbitrary } from "fast-check";
 import { afterAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { serializePostbackData } from "../../src/index.js";
+import { decodeThreadId } from "../../src/lib/thread-id.js";
 import type { LineEventSource } from "../../src/types.js";
 import {
   BOT_USER_ID,
@@ -33,7 +34,7 @@ import {
   timestamp,
   webhookRequest,
 } from "./line-webhook.js";
-import type { Harness } from "./line-webhook.js";
+import type { Dispatch, Harness } from "./line-webhook.js";
 
 const MAX_EVENTS = 12;
 const OTHER_THREAD_ID = `line:${BOT_USER_ID}:group:Cother`;
@@ -46,6 +47,15 @@ const settledMessages = (harness: Harness) =>
       entry.kind === "message" ? [entry.message] : []
     )
   );
+
+const threadOf = (entry: Dispatch): string => {
+  if (entry.kind === "message") {
+    return entry.threadId;
+  }
+  return String(
+    entry.kind === "joined" ? entry.event.channelId : entry.event.threadId
+  );
+};
 
 interface Delivery {
   event: unknown;
@@ -556,5 +566,43 @@ describe("handleWebhook properties", () => {
         }
       );
     });
+  });
+
+  it("names a decodable thread even before LINE has told it the bot's ID", async () => {
+    await assert(
+      asyncProperty(
+        array(hostileEvent(), { maxLength: 4, minLength: 1 }),
+        oneof(
+          constantFrom<unknown[]>(BOT_USER_ID, undefined, ""),
+          hostile.filter((value) => typeof value !== "string")
+        ),
+        async (events, destination) => {
+          const harness = await createHarness({ knowsBotId: false });
+          await harness.adapter.handleWebhook(
+            webhookRequest(JSON.stringify({ destination, events }))
+          );
+          await settledMessages(harness);
+
+          for (const entry of harness.dispatched) {
+            expect(() => decodeThreadId(threadOf(entry))).not.toThrow();
+          }
+        }
+      ),
+      {
+        examples: [
+          [
+            [
+              {
+                source: { groupId: "C1", type: "group" },
+                timestamp: 1,
+                type: "join",
+                webhookEventId: "event",
+              },
+            ],
+            undefined,
+          ],
+        ],
+      }
+    );
   });
 });

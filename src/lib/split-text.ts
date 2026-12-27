@@ -1,6 +1,7 @@
 import { segmentGraphemes } from "./graphemes.js";
 
-const SEPARATORS = ["\n\n", "\n", " "] as const;
+const LINE_SEPARATORS = ["\n\n", "\n"] as const;
+const SPACE = " ";
 
 const MAX_SINGLE_UNIT_CODE_POINT = 65_535;
 
@@ -22,7 +23,7 @@ const findBreak = (text: string, offset: number, limit: number): Break => {
   const minEnd = offset + limit / 2;
   const minIndex = Math.ceil(minEnd);
 
-  for (const separator of SEPARATORS) {
+  for (const separator of LINE_SEPARATORS) {
     const localIndex = text
       .slice(minIndex, windowEnd + separator.length)
       .lastIndexOf(separator);
@@ -34,15 +35,24 @@ const findBreak = (text: string, offset: number, limit: number): Break => {
 
   // Segmenting the whole text here would rescan an unspaced run on every cut.
   const nearby = text.slice(offset, windowEnd + SEGMENT_LOOKAHEAD);
+  const graphemes = segmentGraphemes(nearby);
 
-  const wordEnd =
-    offset + (wordSegmenter.segment(nearby).containing(limit)?.index ?? 0);
+  let space = nearby.lastIndexOf(SPACE, limit);
+  while (offset + space >= minEnd) {
+    if (graphemes.containing(space)?.segment === SPACE) {
+      const index = offset + space;
+      return { end: index, nextStart: index + SPACE.length };
+    }
+    space = nearby.lastIndexOf(SPACE, space - 1);
+  }
+
+  const wordStart = wordSegmenter.segment(nearby).containing(limit)?.index ?? 0;
+  const wordEnd = offset + (graphemes.containing(wordStart)?.index ?? 0);
   if (wordEnd >= minEnd) {
     return { end: wordEnd, nextStart: wordEnd };
   }
 
-  const graphemeEnd =
-    offset + (segmentGraphemes(nearby).containing(limit)?.index ?? 0);
+  const graphemeEnd = offset + (graphemes.containing(limit)?.index ?? 0);
   if (graphemeEnd > offset) {
     return { end: graphemeEnd, nextStart: graphemeEnd };
   }

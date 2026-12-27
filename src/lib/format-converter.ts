@@ -135,12 +135,20 @@ export class LineFormatConverter extends BaseFormatConverter {
     const children = item.children.map((child) =>
       child.type === "list" ? this.withTaskMarkers(child) : child
     );
-    const [first, ...rest] = children;
-    if (typeof item.checked !== "boolean" || first?.type !== "paragraph") {
+    if (typeof item.checked !== "boolean") {
       return { ...item, children };
     }
 
-    const marker = text(item.checked ? "[x] " : "[ ] ");
+    const checkbox = item.checked ? "[x]" : "[ ]";
+    const [first, ...rest] = children;
+    if (first?.type !== "paragraph") {
+      return {
+        ...item,
+        children: [paragraph([text(checkbox)]), ...children],
+      };
+    }
+
+    const marker = text(`${checkbox} `);
     return {
       ...item,
       children: [{ ...first, children: [marker, ...first.children] }, ...rest],

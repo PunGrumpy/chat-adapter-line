@@ -128,6 +128,11 @@ const ast = array(flow, { maxLength: 4 }).map(
   (children) => ({ children, type: "root" }) as unknown as Root
 );
 
+const checkboxesIn = (node: TestNode): string[] => [
+  ...(typeof node.checked === "boolean" ? [node.checked ? "[x]" : "[ ]"] : []),
+  ...(node.children ?? []).flatMap(checkboxesIn),
+];
+
 const CODE_TYPES = new Set(["code", "inlineCode"]);
 
 const tokensIn = (node: TestNode): string[] => {
@@ -148,6 +153,7 @@ const tokensIn = (node: TestNode): string[] => {
 };
 
 const TOKEN = /<[^>]*>/gu;
+const CHECKBOX = /\[[x ]\]/gu;
 
 describe("LineFormatConverter properties", () => {
   it("keeps inbound text literally", async () => {
@@ -205,6 +211,32 @@ describe("LineFormatConverter properties", () => {
           ).toBe(label.replace(PLACEHOLDER, "🔥"));
         }
       )
+    );
+  });
+
+  it("keeps every task-list checkbox", async () => {
+    await assert(
+      property(ast, (root) => {
+        expect(converter.fromAst(root).match(CHECKBOX) ?? []).toStrictEqual(
+          checkboxesIn(root as unknown as TestNode)
+        );
+      }),
+      {
+        examples: [
+          [
+            {
+              children: [
+                {
+                  children: [{ checked: true, children: [], type: "listItem" }],
+                  ordered: true,
+                  type: "list",
+                },
+              ],
+              type: "root",
+            },
+          ],
+        ],
+      }
     );
   });
 

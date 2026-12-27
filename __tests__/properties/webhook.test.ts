@@ -1,0 +1,274 @@
+import {
+  array,
+  assert,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+  string,
+  uint8Array,
+} from "fast-check";
+import type { Arbitrary } from "fast-check";
+import { afterAll, describe, expect, it, vi } from "vite-plus/test";
+
+import { serializePostbackData } from "../../src/index.js";
+import type { LineEventSource } from "../../src/types.js";
+import {
+  BOT_USER_ID,
+  createHarness,
+  deliver,
+  inOrder,
+  LIFECYCLE_TYPES,
+  maybe,
+  sign,
+  source,
+  threadIdOf,
+  timestamp,
+} from "./line-webhook.js";
+
+const MAX_EVENTS = 12;
+const MAX_POSTBACK_PART = 20;
+
+interface Delivery {
+  event: unknown;
+  expected: unknown[][];
+  /** The reply token this event must leave behind for the thread, if any. */
+  token?: string;
+  threadId?: string;
+}
+
+const VERIFICATION_TOKENS = [
+  "0".repeat(32),
+  "f".repeat(32),
+  "F".repeat(32),
+] as const;
+
+const validDelivery = record({
+  isRedelivery: boolean(),
+  members: array(maybe(constantFrom("U1", "U2")), { maxLength: 3 }),
+  mode: constantFrom("active", "active", "standby"),
+  source,
+  timestamp,
+  type: constantFrom(
+    "message",
+    "message",
+    "postback",
+    "unsend",
+    ...LIFECYCLE_TYPES
+  ),
+  verificationToken: maybe(constantFrom(...VERIFICATION_TOKENS)),
+}).map((spec) => (index: number): Delivery => {
+  const id = `event-${index}`;
+  const token = spec.verificationToken ?? `token-${index}`;
+  const threadId = threadIdOf(spec.source);
+  const isFresh =
+    spec.mode === "active" &&
+    !spec.isRedelivery &&
+    spec.verificationToken === undefined;
+  const base = {
+    deliveryContext: { isRedelivery: spec.isRedelivery },
+    mode: spec.mode,
+    source: spec.source,
+    timestamp: spec.timestamp,
+    type: spec.type,
+    webhookEventId: id,
+  };
+
+  if (spec.type === "message") {
+    return {
+      event: {
+        ...base,
+        message: { id: `line-${index}`, text: `text ${index}`, type: "text" },
+        replyToken: token,
+      },
+      expected: isFresh ? [["message", id, threadId, threadId]] : [],
+      threadId,
+      token: isFresh ? token : undefined,
+    };
+  }
+  if (spec.type === "postback") {
+    return {
+      event: { ...base, postback: { data: "id=button" }, replyToken: token },
+      expected: isFresh ? [["action", id, threadId]] : [],
+      threadId,
+      token: isFresh ? token : undefined,
+    };
+  }
+  if (spec.type === "unsend") {
+    return {
+      event: { ...base, unsend: { messageId: `line-${index}` } },
+      expected: [["deleted", `line-${index}`, threadId]],
+    };
+  }
+
+  const lifecycle = ["lifecycle", id, threadId, spec.mode, spec.isRedelivery];
+  const members = spec.members.map((userId) => ({ type: "user", userId }));
+  const issuesToken = ["follow", "join", "memberJoined"].includes(spec.type);
+  let welcomed: (string | undefined)[] = [];
+  if (isFresh && spec.type === "join") {
+    welcomed = [BOT_USER_ID];
+  } else if (isFresh && spec.type === "memberJoined") {
+    welcomed = spec.members.filter((userId) => userId !== undefined);
+  }
+  return {
+    event: {
+      ...base,
+      ...(issuesToken && { replyToken: token }),
+      ...(spec.type === "memberJoined" && { joined: { members } }),
+      ...(spec.type === "memberLeft" && { left: { members } }),
+    },
+    expected: [
+      lifecycle,
+      ...welcomed.map((userId) => ["joined", threadId, userId]),
+    ],
+    threadId,
+    token: issuesToken && isFresh ? token : undefined,
+  };
+});
+
+const numbered = (
+  delivery: Arbitrary<(index: number) => Delivery>
+): Arbitrary<Delivery[]> =>
+  array(delivery, { maxLength: MAX_EVENTS }).map((builders) =>
+    builders.map((build, index) => build(index))
+  );
+
+const postbackEvent = (
+  data: string,
+  from: LineEventSource,
+  params?: Record<string, unknown>
+) => ({
+  deliveryContext: { isRedelivery: false },
+  mode: "active",
+  postback: { data, params },
+  replyToken: "token",
+  source: from,
+  timestamp: 1,
+  type: "postback",
+  webhookEventId: "event",
+});
+
+describe("handleWebhook properties", () => {
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("answers 401 to a body its signature does not cover, and acts on none of it", async () => {
+    const event = {
+      deliveryContext: { isRedelivery: false },
+      message: { id: "m", quoteToken: "q", text: "x", type: "text" },
+      mode: "active",
+      replyToken: "token",
+      source: { type: "user", userId: "U1" },
+      timestamp: 1,
+      type: "message",
+      webhookEventId: "e",
+    };
+    const text = (value: string) =>
+      JSON.stringify({
+        destination: BOT_USER_ID,
+        events: [
+          { ...event, message: { ...event.message, text: value } },
+          { ...event, type: "follow" },
+        ],
+      });
+
+    await assert(
+      asyncProperty(
+        string({ unit: "binary" }).map(text),
+        oneof(
+          constant<string | undefined>(undefined),
+          string({ unit: "grapheme-ascii" }),
+          string({ unit: "binary-ascii" }).map(sign),
+          uint8Array({ maxLength: 32, minLength: 32 }).map((mac) =>
+            Buffer.from(mac).toString("base64")
+          ),
+          integer({ max: 43, min: 0 })
+        ),
+        async (body, forged) => {
+          const genuine = sign(body);
+          const signature =
+            typeof forged === "number"
+              ? `${genuine.slice(0, forged)}!${genuine.slice(forged + 1)}`
+              : forged;
+          const harness = await createHarness();
+          const request = new Request("https://example.com/webhook", {
+            body,
+            headers:
+              signature === undefined ? {} : { "x-line-signature": signature },
+            method: "POST",
+          });
+
+          const response = await harness.adapter.handleWebhook(request);
+          await harness.adapter.postMessage(`line:${BOT_USER_ID}:user:U1`, "x");
+
+          expect(response.status).toBe(401);
+          expect(harness.dispatched).toStrictEqual([]);
+          expect([...harness.state]).toStrictEqual([]);
+          expect(harness.sent.map(({ path }) => path)).toStrictEqual([
+            "/v2/bot/message/push",
+          ]);
+        }
+      )
+    );
+  });
+
+  it("stores each fresh reply token once and spends the newest first", async () => {
+    await assert(
+      asyncProperty(numbered(validDelivery), async (deliveries) => {
+        const harness = await createHarness();
+        await deliver(
+          harness,
+          deliveries.map(({ event }) => event)
+        );
+        const threads = new Map<string, string[]>();
+        for (const { threadId, token } of deliveries) {
+          if (threadId !== undefined) {
+            const tokens = threads.get(threadId) ?? [];
+            threads.set(
+              threadId,
+              token === undefined ? tokens : [token, ...tokens]
+            );
+          }
+        }
+
+        await inOrder([...threads], async ([threadId, tokens]) => {
+          harness.sent.length = 0;
+          await inOrder([...tokens, undefined], () =>
+            harness.adapter.postMessage(threadId, "x")
+          );
+          expect(harness.sent.map(({ body }) => body.replyToken)).toStrictEqual(
+            [...tokens, undefined]
+          );
+        });
+      })
+    );
+  });
+
+  describe("postbacks", () => {
+    const text = string({ maxLength: MAX_POSTBACK_PART, unit: "grapheme" });
+
+    it("reads back the ID and value a button was encoded with", async () => {
+      await assert(
+        asyncProperty(
+          text.filter((id) => id !== ""),
+          maybe(text),
+          source,
+          async (id, value, from) => {
+            const harness = await createHarness();
+            await deliver(harness, [
+              postbackEvent(serializePostbackData(id, value), from),
+            ]);
+
+            expect(harness.dispatched).toMatchObject([
+              { event: { actionId: id, value: value || undefined } },
+            ]);
+          }
+        )
+      );
+    });
+  });
+});

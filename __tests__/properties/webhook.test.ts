@@ -154,6 +154,58 @@ const validDelivery = record({
   };
 });
 
+/** A well-formed active event with one required field broken. */
+const malformedDelivery = tuple(
+  constantFrom("message", "postback", "unsend", ...LIFECYCLE_TYPES),
+  oneof(
+    record({
+      source: oneof(
+        constantFrom<unknown[]>(
+          null,
+          "user",
+          {},
+          { type: "channel", userId: "U1" },
+          { type: "user" },
+          { type: "group", userId: "U1" },
+          { type: "user", userId: "" }
+        ),
+        constantFrom("user", "group", "room").chain((type) =>
+          hostile
+            .filter((id) => typeof id !== "string")
+            .map((id) => ({ groupId: id, roomId: id, type, userId: id }))
+        )
+      ),
+    }),
+    record({
+      timestamp: constantFrom<unknown[]>(null, "1700000000000", {}, 1e300),
+    }),
+    record({
+      webhookEventId: hostile.filter((id) => typeof id !== "string"),
+    }),
+    record({ type: constantFrom<unknown[]>("beacon", "module", null, 1) })
+  )
+).map(([type, broken]) => (index: number): Delivery => ({
+  event: {
+    deliveryContext: { isRedelivery: false },
+    message: { id: "line-1", text: "text", type: "text" },
+    mode: "active",
+    postback: { data: "id=button" },
+    replyToken: `broken-token-${index}`,
+    source: { type: "user", userId: "U1" },
+    timestamp: 1_700_000_000_000,
+    type,
+    unsend: { messageId: "line-1" },
+    webhookEventId: `broken-${index}`,
+    ...broken,
+  },
+  expected: [],
+}));
+
+const junkDelivery = hostile.map((event) => (): Delivery => ({
+  event,
+  expected: [],
+}));
+
 const numbered = (
   delivery: Arbitrary<(index: number) => Delivery>
 ): Arbitrary<Delivery[]> =>
@@ -335,6 +387,31 @@ describe("handleWebhook properties", () => {
           ],
         ],
       }
+    );
+  });
+
+  it("dispatches exactly the deliverable events, in order, past any malformed one", async () => {
+    await assert(
+      asyncProperty(
+        numbered(
+          oneof(validDelivery, validDelivery, malformedDelivery, junkDelivery)
+        ),
+        async (deliveries) => {
+          const harness = await createHarness();
+
+          const response = await deliver(
+            harness,
+            deliveries.map(({ event }) => event)
+          );
+
+          expect(response.status).toBe(200);
+          await expect(
+            Promise.all(harness.dispatched.map(summarize))
+          ).resolves.toStrictEqual(
+            deliveries.flatMap(({ expected }) => expected)
+          );
+        }
+      )
     );
   });
 

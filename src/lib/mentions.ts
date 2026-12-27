@@ -6,7 +6,7 @@ import type {
   LineMentionSegment,
   LineMessageEvent,
 } from "../types.js";
-import { isRecord } from "./guards.js";
+import { isNonNegativeInteger, isPositiveInteger, isRecord } from "./guards.js";
 
 export const parseInboundMentions = (
   message: LineMessageEvent["message"]
@@ -16,13 +16,15 @@ export const parseInboundMentions = (
     return [];
   }
 
+  const text = typeof message.text === "string" ? message.text : "";
   const mentions: LineMention[] = [];
 
   for (const entry of mentionees) {
     if (
       !isRecord(entry) ||
-      typeof entry.index !== "number" ||
-      typeof entry.length !== "number"
+      !isNonNegativeInteger(entry.index) ||
+      !isPositiveInteger(entry.length) ||
+      entry.index + entry.length > text.length
     ) {
       continue;
     }

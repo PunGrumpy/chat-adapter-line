@@ -23,6 +23,9 @@ import {
   linePostable,
   toBatchLineMessages,
   toLineMessages,
+  validateAggregationUnits,
+  validateMulticastRecipients,
+  validateRetryKey,
 } from "../../src/lib/outbound.js";
 import type { LinePostableMessage } from "../../src/types.js";
 import {
@@ -30,6 +33,7 @@ import {
   hostileValue,
   shortText,
   unlessRejected,
+  unprintable,
 } from "./builder-inputs.js";
 import { anyCard } from "./card-inputs.js";
 import { expectAltText, expectCardWithinLimits } from "./flex-limits.js";
@@ -37,6 +41,7 @@ import { expectAltText, expectCardWithinLimits } from "./flex-limits.js";
 const MAX_TEXT = 5000;
 const MAX_BATCH = 5;
 const MAX_SUBSTITUTIONS = 40;
+const MAX_RECIPIENTS = 500;
 
 const converter = new LineFormatConverter();
 
@@ -336,6 +341,154 @@ describe("toBatchLineMessages properties", () => {
           ).toThrow(ValidationError);
         }
       )
+    );
+  });
+});
+
+const fromAlphabet = (
+  alphabet: string,
+  range: { max: number; min: number }
+): Arbitrary<string> =>
+  array(constantFrom(...alphabet), {
+    maxLength: range.max,
+    minLength: range.min,
+    size: "max",
+  }).map((characters) => characters.join(""));
+
+const nearly = (valid: Arbitrary<string>): Arbitrary<unknown> =>
+  oneof(
+    { arbitrary: valid, weight: 4 },
+    {
+      arbitrary: tuple(
+        valid,
+        nat(),
+        constantFrom("", "g", "-", "F", "_", "\n", " ", "é", "０", "K"),
+        nat(1)
+      ).map(([value, position, inserted, removed]) => {
+        const index = position % (value.length + 1);
+        return value.slice(0, index) + inserted + value.slice(index + removed);
+      }),
+      weight: 4,
+    },
+    { arbitrary: hostileValue, weight: 1 },
+    { arbitrary: unprintable, weight: 1 },
+    { arbitrary: valid.map((value) => [value]), weight: 1 }
+  );
+
+const isMadeOf = (value: string, alphabet: string): boolean =>
+  [...value].every((character) => alphabet.includes(character));
+
+const LOWER_HEX = "0123456789abcdef";
+const ANY_HEX = "0123456789abcdefABCDEF";
+const UNIT_ALPHABET =
+  "0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const UUID_GROUPS = [8, 4, 4, 4, 12];
+const USER_ID_DIGITS = 32;
+const MAX_UNIT_LENGTH = 30;
+
+const isUuid = (value: unknown): boolean => {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const groups = value.split("-");
+  return (
+    groups.length === UUID_GROUPS.length &&
+    groups.every(
+      (group, index) =>
+        group.length === UUID_GROUPS[index] && isMadeOf(group, ANY_HEX)
+    )
+  );
+};
+
+const isUserId = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.length === USER_ID_DIGITS + 1 &&
+  value.startsWith("U") &&
+  isMadeOf(value.slice(1), LOWER_HEX);
+
+const isUnit = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.length >= 1 &&
+  value.length <= MAX_UNIT_LENGTH &&
+  isMadeOf(value, UNIT_ALPHABET);
+
+const uuid = tuple(
+  ...UUID_GROUPS.map((length) =>
+    fromAlphabet(ANY_HEX, { max: length, min: length })
+  )
+).map((groups) => groups.join("-"));
+
+const userId = fromAlphabet(LOWER_HEX, {
+  max: USER_ID_DIGITS,
+  min: USER_ID_DIGITS,
+}).map((digits) => `U${digits}`);
+
+const unit = fromAlphabet(UNIT_ALPHABET, { max: MAX_UNIT_LENGTH, min: 1 });
+
+const accepts = (validate: () => void): boolean =>
+  unlessRejected(() => {
+    validate();
+    return true;
+  }) ?? false;
+
+describe("batch option validator properties", () => {
+  it("accepts exactly the retry keys that are hexadecimal UUIDs", async () => {
+    await assert(
+      property(nearly(uuid), (key) => {
+        expect(accepts(() => validateRetryKey(key as string))).toBe(
+          key === undefined || isUuid(key)
+        );
+      }),
+      {
+        examples: [
+          [["123e4567-e89b-12d3-a456-426614174000"]],
+          [Object.create(null)],
+        ],
+      }
+    );
+  });
+
+  it("accepts at most one aggregation unit of 1 to 30 word characters", async () => {
+    await assert(
+      property(
+        oneof(array(nearly(unit), { maxLength: 2 }), hostileValue),
+        (units) => {
+          const isValid =
+            units === undefined ||
+            (Array.isArray(units) && units.length <= 1 && units.every(isUnit));
+
+          expect(
+            accepts(() => validateAggregationUnits(units as string[]))
+          ).toBe(isValid);
+        }
+      ),
+      { examples: [[[Object.create(null)]]] }
+    );
+  });
+
+  it("accepts exactly 1 to 500 LINE user IDs", async () => {
+    await assert(
+      property(
+        oneof(
+          array(nearly(userId), { maxLength: 3 }),
+          tuple(userId, integer({ max: 505, min: 495 })).map(([id, count]) =>
+            Array.from({ length: count }, () => id)
+          ),
+          hostileValue
+        ),
+        (userIds) => {
+          const isValid =
+            Array.isArray(userIds) &&
+            userIds.length >= 1 &&
+            userIds.length <= MAX_RECIPIENTS &&
+            userIds.every(isUserId);
+
+          expect(
+            accepts(() => validateMulticastRecipients(userIds as string[]))
+          ).toBe(isValid);
+        }
+      ),
+      { examples: [[[Object.create(null)]]] }
     );
   });
 });

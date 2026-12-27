@@ -7,7 +7,7 @@ import type { LinePostableMessage, LineTextOptions } from "../types.js";
 import { hasSdkEmojiPlaceholder, renderSdkEmoji } from "./emojis.js";
 import { buildFlexMessage, buildNativeFlexMessage } from "./flex-messages.js";
 import type { LineFormatConverter } from "./format-converter.js";
-import { isNonEmptyString, isRecord } from "./guards.js";
+import { describeValue, isNonEmptyString, isRecord } from "./guards.js";
 import { buildLocationMessage } from "./locations.js";
 import { buildAudioMessage, buildMediaMessage } from "./media.js";
 import { buildStickerMessage } from "./stickers.js";
@@ -260,10 +260,14 @@ export const toBatchLineMessages = (
 };
 
 export const validateRetryKey = (retryKey?: string): void => {
-  if (retryKey !== undefined && !UUID_PATTERN.test(retryKey)) {
+  if (retryKey === undefined) {
+    return;
+  }
+
+  if (typeof retryKey !== "string" || !UUID_PATTERN.test(retryKey)) {
     throw new ValidationError(
       "line",
-      `retryKey must be a UUID (e.g. 123e4567-e89b-12d3-a456-426614174000), got ${retryKey}`
+      `retryKey must be a UUID (e.g. 123e4567-e89b-12d3-a456-426614174000), got ${describeValue(retryKey)}`
     );
   }
 };
@@ -284,7 +288,7 @@ export const validateAggregationUnits = (units?: string[]): void => {
     if (typeof unit !== "string" || !AGGREGATION_UNIT_PATTERN.test(unit)) {
       throw new ValidationError(
         "line",
-        `Aggregation unit names must be 1 to 30 alphanumeric or underscore characters, got ${String(unit)}`
+        `Aggregation unit names must be 1 to 30 alphanumeric or underscore characters, got ${describeValue(unit)}`
       );
     }
   }
@@ -309,7 +313,7 @@ export const validateMulticastRecipients = (userIds: string[]): void => {
     if (!isLineUserId(userId)) {
       throw new ValidationError(
         "line",
-        `Invalid LINE user ID: ${String(userId)}. Use the userId values from webhook events.`
+        `Invalid LINE user ID: ${describeValue(userId)}. Use the userId values from webhook events.`
       );
     }
   }

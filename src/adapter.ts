@@ -36,7 +36,12 @@ import { parseInboundEmojis } from "./lib/emojis.js";
 import { ExpiringMap } from "./lib/expiring-map.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
-import { isNonEmptyString, isPositiveInteger, isRecord } from "./lib/guards.js";
+import {
+  isNonEmptyString,
+  isPositiveInteger,
+  isRecord,
+  isTimestamp,
+} from "./lib/guards.js";
 import {
   isLifecycleEvent,
   isSource,
@@ -286,7 +291,7 @@ const isLineEvent = (event: unknown): event is LineEvent =>
   isRecord(event) &&
   hasValidEventPayload(event) &&
   isSource(event.source) &&
-  Number.isFinite(event.timestamp) &&
+  isTimestamp(event.timestamp) &&
   isNonEmptyString(event.replyToken) &&
   typeof event.webhookEventId === "string";
 

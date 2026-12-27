@@ -14,3 +14,7 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 // JSON payload can carry.
 export const describeValue = (value: unknown): string =>
   isRecord(value) ? "an object" : String(value);
+
+/** A Unix time in milliseconds that a `Date` can hold. */
+export const isTimestamp = (value: unknown): value is number =>
+  typeof value === "number" && !Number.isNaN(new Date(value).getTime());

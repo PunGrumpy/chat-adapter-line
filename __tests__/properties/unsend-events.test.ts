@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { isUnsendEvent } from "../../src/lib/unsend-events.js";
-import { hostile, source, timestamp } from "./line-webhook.js";
+import { hostile, hostileEvent, source, timestamp } from "./line-webhook.js";
 
 const documentedEvent = record({
   deliveryContext: record({ isRedelivery: boolean() }),
@@ -29,6 +29,34 @@ describe("isUnsendEvent properties", () => {
       property(documentedEvent, (event) => {
         expect(isUnsendEvent(event)).toBeTruthy();
       })
+    );
+  });
+
+  it("only recognizes an event that names a message and a real date", async () => {
+    await assert(
+      property(oneof(hostileEvent(["unsend"]), hostile), (event) => {
+        if (!isUnsendEvent(event)) {
+          return;
+        }
+
+        expect(event.unsend.messageId).toBeTypeOf("string");
+        expect(event.unsend.messageId).not.toBe("");
+        expect(event.webhookEventId).toBeTypeOf("string");
+        expect(() => new Date(event.timestamp).toISOString()).not.toThrow();
+      }),
+      {
+        examples: [
+          [
+            {
+              source: { groupId: "C1", type: "group" },
+              timestamp: 1e300,
+              type: "unsend",
+              unsend: { messageId: "line-1" },
+              webhookEventId: "event",
+            },
+          ],
+        ],
+      }
     );
   });
 

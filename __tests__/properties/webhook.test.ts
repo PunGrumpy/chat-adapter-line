@@ -10,6 +10,7 @@ import {
   oneof,
   record,
   string,
+  tuple,
   uint8Array,
 } from "fast-check";
 import type { Arbitrary } from "fast-check";
@@ -484,6 +485,36 @@ describe("handleWebhook properties", () => {
             ]);
           }
         )
+      );
+    });
+
+    it("passes any other data through unchanged as the action ID", async () => {
+      const pair = tuple(constantFrom("id", "v", "action", "x"), text).map(
+        ([key, value]) => new URLSearchParams([[key, value]]).toString()
+      );
+      const buttonForm = /^id=[^&]+(?:&v=[^&]*)?$/u;
+      await assert(
+        asyncProperty(
+          oneof(
+            text,
+            array(pair, { maxLength: 4 }).map((pairs) => pairs.join("&"))
+          ).filter((data) => !buttonForm.test(data)),
+          source,
+          async (data, from) => {
+            const harness = await createHarness();
+            await deliver(harness, [postbackEvent(data, from)]);
+
+            expect(harness.dispatched).toMatchObject([
+              { event: { actionId: data, value: undefined } },
+            ]);
+          }
+        ),
+        {
+          examples: [
+            ["id=+&id=", { type: "user", userId: "U1" }],
+            ["action=buy&id=5", { type: "user", userId: "U1" }],
+          ],
+        }
       );
     });
   });

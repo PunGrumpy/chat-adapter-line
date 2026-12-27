@@ -300,6 +300,9 @@ const isLineEvent = (event: unknown): event is LineEvent =>
   isNonEmptyString(event.replyToken) &&
   typeof event.webhookEventId === "string";
 
+/** The `id=…&v=…` form `serializePostbackData` writes. */
+const BUTTON_POSTBACK_PATTERN = /^id=[^&]+(?:&v=[^&]*)?$/u;
+
 const getMimeType = (kind: LineMediaMetadata["kind"]): string => {
   if (kind === "image") {
     return "image/jpeg";
@@ -1140,7 +1143,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     options?: WebhookOptions
   ): void {
     const { data, params } = event.postback;
-    const encoded = deserializePostbackData(data);
+    const encoded = BUTTON_POSTBACK_PATTERN.test(data)
+      ? deserializePostbackData(data)
+      : null;
     const userId = event.source.userId ?? "unknown";
 
     this.chat?.processAction(

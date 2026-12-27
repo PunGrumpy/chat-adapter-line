@@ -105,35 +105,38 @@ describe("postback data properties", () => {
 const cardOf = (...children: unknown[]): CardElement =>
   ({ children, type: "card" }) as unknown as CardElement;
 
-const repeatedChild = constantFrom<(count: number) => unknown>(
-  (count) => ({
-    headers: [],
-    rows: Array.from({ length: count }, () => ["x"]),
-    type: "table",
-  }),
-  (count) => ({
-    children: [
-      {
-        id: "a",
-        label: "",
-        options: Array.from({ length: count }, () => ({
-          label: "x",
-          value: "x",
-        })),
-        type: "select",
-      },
-    ],
-    type: "actions",
-  }),
-  (count) => ({
-    children: Array.from({ length: count }, () => ({
-      label: "a",
-      type: "field",
-      value: "b",
-    })),
-    type: "fields",
-  })
-);
+const tableOf = (count: number): unknown => ({
+  headers: [],
+  rows: Array.from({ length: count }, () => [""]),
+  type: "table",
+});
+
+const selectOf = (count: number): unknown => ({
+  children: [
+    {
+      id: "a",
+      label: "",
+      options: Array.from({ length: count }, () => ({
+        label: "x",
+        value: "x",
+      })),
+      type: "select",
+    },
+  ],
+  type: "actions",
+});
+
+const fieldsOf = (count: number): unknown => ({
+  children: Array.from({ length: count }, () => ({
+    label: "a",
+    type: "field",
+    value: "b",
+  })),
+  type: "fields",
+});
+
+const PAST_ARGUMENT_LIMIT = 130_000;
+const LARGE_CARD_TIMEOUT_MS = 600_000;
 
 const plainText = string({ minLength: 1, unit: "grapheme" }).filter(
   (text) => !text.includes("{{")
@@ -207,22 +210,32 @@ describe("buildFlexMessage properties", () => {
     );
   });
 
-  it("throws only ValidationError however many rows, options, or fields a card has", async () => {
-    await assert(
-      property(
-        repeatedChild,
-        integer({ max: 400, min: 0 }),
-        (repeat, count) => {
-          const message = unlessRejected(() =>
-            buildFlexMessage(cardOf(repeat(count)))
-          );
-          if (message !== undefined) {
-            expectCardWithinLimits(message);
+  it(
+    "throws only ValidationError however many rows, options, or fields a card has",
+    async () => {
+      await assert(
+        property(
+          constantFrom(tableOf, selectOf, fieldsOf),
+          integer({ max: 400, min: 0 }),
+          (repeat, count) => {
+            const message = unlessRejected(() =>
+              buildFlexMessage(cardOf(repeat(count)))
+            );
+            if (message !== undefined) {
+              expectCardWithinLimits(message);
+            }
           }
+        ),
+        {
+          examples: [
+            [tableOf, PAST_ARGUMENT_LIMIT],
+            [selectOf, PAST_ARGUMENT_LIMIT],
+          ],
         }
-      )
-    );
-  });
+      );
+    },
+    LARGE_CARD_TIMEOUT_MS
+  );
 
   it("shows every text of a card once, in order, however its sections nest", async () => {
     await assert(

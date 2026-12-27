@@ -180,11 +180,10 @@ interface Grid {
  * with fillers so its cells stay under their headers.
  */
 const toGridComponents = (grid: Grid): messagingApi.FlexComponent[] => {
-  const columnCount = Math.max(
-    0,
-    grid.headers?.length ?? 0,
-    ...grid.rows.map((row) => row.length)
-  );
+  let columnCount = grid.headers?.length ?? 0;
+  for (const row of grid.rows) {
+    columnCount = Math.max(columnCount, row.length);
+  }
   const components: messagingApi.FlexComponent[] = [];
 
   if (columnCount > 0) {
@@ -449,7 +448,9 @@ const renderNode = (node: CardNode, blocks: BubbleBlocks): void => {
     }
     case "actions": {
       for (const action of node.children) {
-        blocks.footer.push(...toFooterComponents(action));
+        for (const component of toFooterComponents(action)) {
+          blocks.footer.push(component);
+        }
       }
       return;
     }

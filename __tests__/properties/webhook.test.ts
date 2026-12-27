@@ -35,6 +35,7 @@ import {
 import type { Harness } from "./line-webhook.js";
 
 const MAX_EVENTS = 12;
+const OTHER_THREAD_ID = `line:${BOT_USER_ID}:group:Cother`;
 const UTF8_BOM = [0xef, 0xbb, 0xbf];
 const MAX_POSTBACK_PART = 20;
 
@@ -399,6 +400,65 @@ describe("handleWebhook properties", () => {
               },
             ],
           ],
+        ],
+      }
+    );
+  });
+
+  it("quotes each message with its own token, and only in its own thread", async () => {
+    const quotable = record({
+      quoteToken: maybe(string({ maxLength: 3, unit: "grapheme-ascii" })),
+      source,
+    });
+    await assert(
+      asyncProperty(
+        array(quotable, { maxLength: 5, minLength: 1 }),
+        async (specs) => {
+          const harness = await createHarness();
+          await deliver(
+            harness,
+            specs.map(({ quoteToken, source: from }, index) => ({
+              deliveryContext: { isRedelivery: false },
+              message: {
+                id: `m-${index}`,
+                quoteToken,
+                text: "x",
+                type: "text",
+              },
+              mode: "active",
+              replyToken: `token-${index}`,
+              source: from,
+              timestamp: 1,
+              type: "message",
+              webhookEventId: `event-${index}`,
+            }))
+          );
+          const messages = await settledMessages(harness);
+          expect(harness.state.size).toBe(
+            specs.filter(({ quoteToken }) => quoteToken).length
+          );
+
+          await inOrder(messages, async (message, index) => {
+            const { id, quoteToken, threadId } = message;
+            const own = specs[index].quoteToken || undefined;
+            harness.sent.length = 0;
+
+            await harness.adapter.postMessage(threadId, {
+              quoteToken,
+              text: "x",
+            });
+            await harness.adapter.reply(threadId, id, "x");
+            await harness.adapter.reply(OTHER_THREAD_ID, id, "x");
+
+            expect(
+              harness.sent.map(({ body }) => body.messages[0].quoteToken)
+            ).toStrictEqual([own, own, undefined]);
+          });
+        }
+      ),
+      {
+        examples: [
+          [[{ quoteToken: "", source: { type: "user", userId: "U1" } }]],
         ],
       }
     );

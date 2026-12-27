@@ -1247,10 +1247,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const mentions = isText ? parseInboundMentions(raw.message) : [];
     const emojis = isText ? parseInboundEmojis(raw.message) : [];
     const mentionsBot = mentions.some((mention) => mention.isSelf === true);
-    const quoteToken =
-      typeof raw.message.quoteToken === "string"
-        ? raw.message.quoteToken
-        : undefined;
+    const quoteToken = isNonEmptyString(raw.message.quoteToken)
+      ? raw.message.quoteToken
+      : undefined;
     const markAsReadToken = readMarkAsReadToken(raw);
     const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
       ? raw.message.quotedMessageId

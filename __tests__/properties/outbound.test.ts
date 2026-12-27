@@ -51,7 +51,13 @@ const loose = (value: unknown): LinePostableMessage =>
 const quoteToken = string({ maxLength: 8, minLength: 1 });
 
 const text = oneof(
-  { arbitrary: anyLengthText, weight: 8 },
+  { arbitrary: anyLengthText, weight: 4 },
+  {
+    arbitrary: integer({ max: MAX_TEXT + 2, min: MAX_TEXT - 2 }).map((length) =>
+      "a".repeat(length)
+    ),
+    weight: 3,
+  },
   {
     arbitrary: integer({ max: 12_000, min: 4990 }).map((length) =>
       "word ".repeat(length / 5)
@@ -109,13 +115,19 @@ const unquotable: Arbitrary<Record<string, unknown>> = oneof(
   })
 );
 
-const substituted: Arbitrary<Record<string, unknown>> = record(
-  {
-    emojis: oneof(array(emoji, { maxLength: 22 }), hostileValue),
-    mentions: oneof(array(mention, { maxLength: 22 }), hostileValue),
-    text: constantFrom("$$$$$$", "@a $ @b", "{$}", "$"),
-  },
-  { requiredKeys: ["text"] }
+const substituted: Arbitrary<Record<string, unknown>> = oneof(
+  record(
+    {
+      emojis: oneof(array(emoji, { maxLength: 22 }), hostileValue),
+      mentions: oneof(array(mention, { maxLength: 22 }), hostileValue),
+      text: constantFrom("$$$$$$", "@a $ @b", "{$}", "$"),
+    },
+    { requiredKeys: ["text"] }
+  ),
+  constantFrom(
+    { mentions: [{ all: true, index: 0, length: 2 }], text: "@a hi" },
+    { emojis: [{ emojiId: "1", index: 0, productId: "1" }], text: "$ hi" }
+  )
 );
 
 const malformed: Arbitrary<unknown> = oneof(
@@ -301,10 +313,20 @@ describe("linePostable properties", () => {
 const isMention = (message: messagingApi.Message): boolean =>
   message.type === "textV2" && JSON.stringify(message).includes('"mention"');
 
+const batch = oneof(
+  array(postable, { maxLength: 3 }),
+  array(oneof(text, substituted).map(loose), {
+    maxLength: MAX_BATCH + 2,
+    minLength: 1,
+    size: "max",
+  }),
+  array(constant("hi"), { maxLength: MAX_BATCH + 1, minLength: MAX_BATCH })
+);
+
 describe("toBatchLineMessages properties", () => {
   it("sends every message in order, or nothing when one cannot go in a batch", async () => {
     await assert(
-      property(array(postable, { maxLength: 6 }), (postables) => {
+      property(batch, (postables) => {
         const singles = postables.map((message) =>
           unlessRejected(() => toLineMessages(message, converter))
         );
@@ -357,7 +379,7 @@ const fromAlphabet = (
 
 const nearly = (valid: Arbitrary<string>): Arbitrary<unknown> =>
   oneof(
-    { arbitrary: valid, weight: 4 },
+    { arbitrary: valid, weight: 6 },
     {
       arbitrary: tuple(
         valid,
@@ -368,7 +390,13 @@ const nearly = (valid: Arbitrary<string>): Arbitrary<unknown> =>
         const index = position % (value.length + 1);
         return value.slice(0, index) + inserted + value.slice(index + removed);
       }),
-      weight: 4,
+      weight: 3,
+    },
+    {
+      arbitrary: tuple(valid, constantFrom("a", "0", "\n")).map((parts) =>
+        parts.join("")
+      ),
+      weight: 3,
     },
     { arbitrary: hostileValue, weight: 1 },
     { arbitrary: unprintable, weight: 1 },
@@ -423,7 +451,10 @@ const userId = fromAlphabet(LOWER_HEX, {
   min: USER_ID_DIGITS,
 }).map((digits) => `U${digits}`);
 
-const unit = fromAlphabet(UNIT_ALPHABET, { max: MAX_UNIT_LENGTH, min: 1 });
+const unit = oneof(
+  fromAlphabet(UNIT_ALPHABET, { max: MAX_UNIT_LENGTH, min: 1 }),
+  constant("a".repeat(MAX_UNIT_LENGTH))
+);
 
 const accepts = (validate: () => void): boolean =>
   unlessRejected(() => {
@@ -451,7 +482,14 @@ describe("batch option validator properties", () => {
   it("accepts at most one aggregation unit of 1 to 30 word characters", async () => {
     await assert(
       property(
-        oneof(array(nearly(unit), { maxLength: 2 }), hostileValue),
+        oneof(
+          array(nearly(unit), { maxLength: 2 }),
+          integer({ max: MAX_UNIT_LENGTH + 1, min: 1 }).map((length) => [
+            "a".repeat(length),
+          ]),
+          constant(["a".repeat(MAX_UNIT_LENGTH + 1)]),
+          hostileValue
+        ),
         (units) => {
           const isValid =
             units === undefined ||

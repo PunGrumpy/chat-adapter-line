@@ -89,7 +89,10 @@ describe("parseInboundSticker properties", () => {
   it("keeps the first 15 string keywords in order", async () => {
     await assert(
       property(
-        array(oneof(string(), integer()), { maxLength: 40 }),
+        array(oneof({ arbitrary: string(), weight: 4 }, integer()), {
+          maxLength: 40,
+          size: "max",
+        }),
         (keywords) => {
           const sticker = parseInboundSticker({
             id: "1",

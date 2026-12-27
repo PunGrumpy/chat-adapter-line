@@ -22,20 +22,28 @@ import { hostileValue, shortText, unlessRejected } from "./builder-inputs.js";
 const MAX_URL_LENGTH = 2000;
 const ENCODED_HTTPS_URL = /^https:\/\/[\u0021-\u007E]+$/u;
 
-const httpsUrl = tuple(
-  constantFrom(
-    "https://example.com/",
-    "HTTPS://ไทย.example/?q=",
-    "https:a.b/#"
-  ),
-  oneof(
-    shortText,
-    constantFrom("%E0%B8%81", "%zz", "a b"),
-    integer({ max: MAX_URL_LENGTH + 10, min: MAX_URL_LENGTH - 40 }).map(
-      (length) => "a".repeat(length)
-    )
-  )
-).map((parts) => parts.join(""));
+const SHORT_ORIGIN = "https://a.b/";
+
+const httpsUrl = oneof(
+  {
+    arbitrary: tuple(
+      constantFrom(
+        "https://example.com/",
+        "HTTPS://ไทย.example/?q=",
+        "https:a.b/#"
+      ),
+      oneof(shortText, constantFrom("%E0%B8%81", "%zz", "a b"))
+    ).map((parts) => parts.join("")),
+    weight: 3,
+  },
+  {
+    arbitrary: integer({
+      max: MAX_URL_LENGTH + 2,
+      min: MAX_URL_LENGTH - 2,
+    }).map((length) => SHORT_ORIGIN.padEnd(length, "a")),
+    weight: 1,
+  }
+);
 
 const url = oneof(
   { arbitrary: httpsUrl, weight: 4 },
@@ -69,35 +77,57 @@ const audio = oneof(
 );
 
 const field = oneof(
-  jsonValue(),
-  integer({ max: 3, min: -1 }),
-  constantFrom("", "photo.jpg")
+  { arbitrary: jsonValue(), weight: 1 },
+  {
+    arbitrary: constantFrom<unknown>(-1, 0, 1, 1.5, "", "photo.jpg"),
+    weight: 3,
+  }
+);
+
+const providerUrl = oneof(
+  httpsUrl,
+  constantFrom("http://example.com/a.png", "data:,a"),
+  field
 );
 
 const inboundMessage = record(
   {
     contentProvider: oneof(
-      jsonValue(),
-      record({
-        originalContentUrl: oneof(httpsUrl, field),
-        previewImageUrl: oneof(httpsUrl, field),
-        type: constantFrom("line", "external", "other"),
-      })
+      {
+        arbitrary: record({
+          originalContentUrl: providerUrl,
+          previewImageUrl: providerUrl,
+          type: constantFrom("line", "external", "other"),
+        }),
+        weight: 5,
+      },
+      jsonValue()
     ),
     duration: field,
     fileName: field,
     fileSize: field,
-    id: oneof(string({ minLength: 1 }), field),
+    id: oneof({ arbitrary: string({ minLength: 1 }), weight: 4 }, field),
     imageSet: oneof(
-      jsonValue(),
-      record({ id: field, index: field, total: field })
+      {
+        arbitrary: record({
+          id: constantFrom("set-1", "set-2", ""),
+          index: field,
+          total: field,
+        }),
+        weight: 5,
+      },
+      jsonValue()
     ),
     type: oneof(
-      constantFrom("image", "video", "audio", "file", "text", "sticker"),
+      {
+        arbitrary: constantFrom("image", "video", "audio", "file"),
+        weight: 4,
+      },
+      constantFrom("text", "sticker"),
       jsonValue()
     ),
   },
-  { requiredKeys: [] }
+  { requiredKeys: ["contentProvider", "id", "imageSet", "type"] }
 ).map((message) => message as unknown as LineMessageEvent["message"]);
 
 const isPositive = (value: unknown): boolean =>

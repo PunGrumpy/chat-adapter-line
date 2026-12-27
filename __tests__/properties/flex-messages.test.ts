@@ -48,6 +48,7 @@ const UNESCAPED_IN_FORM_DATA = /^[\w*\-. ]$/u;
 const wellFormedText = oneof(
   string({ minLength: 1, unit: "grapheme" }),
   string({ maxLength: 110, minLength: 80, unit: "grapheme-ascii" }),
+  integer({ max: 299, min: 295 }).map((length) => "a".repeat(length)),
   constantFrom("&v=", "id=1&v=2", "%26", "+", "a b", "กำ", "👨‍👩‍👧")
 );
 
@@ -60,6 +61,8 @@ const formDataLength = (text: string): number => {
   }
   return length;
 };
+
+const postbackPart = constantFrom("", "a", "%E0", "&", "+");
 
 describe("postback data properties", () => {
   it("round-trips every ID and value that fits LINE's limit and rejects the rest", async () => {
@@ -90,7 +93,10 @@ describe("postback data properties", () => {
       property(
         oneof(
           string({ unit: "binary" }),
-          array(constantFrom("id", "v", "=", "&", "%", "+", "%E0", "a"), {
+          tuple(postbackPart, postbackPart).map(
+            ([id, value]) => `id=${id}&v=${value}`
+          ),
+          array(constantFrom("id=", "v=", "&", "%", "+", "%E0", "a"), {
             maxLength: 12,
           }).map((parts) => parts.join(""))
         ),
@@ -389,8 +395,23 @@ const textBubble = (text: string): Record<string, unknown> => ({
 
 const EMPTY_BUBBLE_BYTES = jsonBytes(textBubble(""));
 
+const EMPTY_CAROUSEL_BYTES = jsonBytes({ contents: [], type: "carousel" });
+
 const bubbleOfBytes = (bytes: number): Record<string, unknown> =>
   textBubble("a".repeat(bytes - EMPTY_BUBBLE_BYTES));
+
+const carouselSizes = oneof(
+  array(integer({ max: MAX_BUBBLE_BYTES + 100, min: 200 }), { maxLength: 4 }),
+  array(constant(200), {
+    maxLength: MAX_CAROUSEL_BUBBLES + 2,
+    minLength: MAX_CAROUSEL_BUBBLES - 2,
+    size: "max",
+  }),
+  integer({ max: 20, min: -20 }).map((offset) => {
+    const last = MAX_CAROUSEL_BYTES - EMPTY_CAROUSEL_BYTES - MAX_BUBBLE_BYTES;
+    return [MAX_BUBBLE_BYTES, last - ",".length + offset];
+  })
+);
 
 const nestedBoxes = (depth: number): unknown => {
   let node: unknown = { text: "x", type: "text" };
@@ -407,7 +428,7 @@ describe("buildNativeFlexMessage properties", () => {
   it("accepts a bubble up to exactly 30 KB", async () => {
     await assert(
       property(
-        integer({ max: MAX_BUBBLE_BYTES + 200, min: MAX_BUBBLE_BYTES - 200 }),
+        integer({ max: MAX_BUBBLE_BYTES + 20, min: MAX_BUBBLE_BYTES - 20 }),
         (bytes) => {
           expect(native(bubbleOfBytes(bytes)) !== undefined).toBe(
             bytes <= MAX_BUBBLE_BYTES
@@ -419,28 +440,19 @@ describe("buildNativeFlexMessage properties", () => {
 
   it("accepts a carousel only when its count and size, and each bubble's size, fit", async () => {
     await assert(
-      property(
-        array(
-          oneof(
-            integer({ max: 9000, min: 200 }),
-            integer({ max: MAX_BUBBLE_BYTES + 100, min: 200 })
-          ),
-          { maxLength: MAX_CAROUSEL_BUBBLES + 2, size: "max" }
-        ),
-        (sizes) => {
-          const carousel = {
-            contents: sizes.map(bubbleOfBytes),
-            type: "carousel",
-          };
-          const fits =
-            sizes.length >= 1 &&
-            sizes.length <= MAX_CAROUSEL_BUBBLES &&
-            sizes.every((bytes) => bytes <= MAX_BUBBLE_BYTES) &&
-            jsonBytes(carousel) <= MAX_CAROUSEL_BYTES;
+      property(carouselSizes, (sizes) => {
+        const carousel = {
+          contents: sizes.map(bubbleOfBytes),
+          type: "carousel",
+        };
+        const fits =
+          sizes.length >= 1 &&
+          sizes.length <= MAX_CAROUSEL_BUBBLES &&
+          sizes.every((bytes) => bytes <= MAX_BUBBLE_BYTES) &&
+          jsonBytes(carousel) <= MAX_CAROUSEL_BYTES;
 
-          expect(native(carousel) !== undefined).toBe(fits);
-        }
-      )
+        expect(native(carousel) !== undefined).toBe(fits);
+      })
     );
   });
 
@@ -474,8 +486,13 @@ describe("buildNativeFlexMessage properties", () => {
         oneof(
           hostileValue,
           record({
-            altText: oneof(anyLengthText, hostileValue),
+            altText: oneof(
+              anyLengthText,
+              constantFrom(" ", " Flex "),
+              hostileValue
+            ),
             contents: oneof(
+              constant(textBubble("x")),
               hostileValue,
               record({
                 body: component,

@@ -6,7 +6,12 @@ import type {
   LineMentionSegment,
   LineMessageEvent,
 } from "../types.js";
-import { isRecord } from "./guards.js";
+import {
+  describeValue,
+  isNonNegativeInteger,
+  isPositiveInteger,
+  isRecord,
+} from "./guards.js";
 
 export const parseInboundMentions = (
   message: LineMessageEvent["message"]
@@ -16,13 +21,15 @@ export const parseInboundMentions = (
     return [];
   }
 
+  const text = typeof message.text === "string" ? message.text : "";
   const mentions: LineMention[] = [];
 
   for (const entry of mentionees) {
     if (
       !isRecord(entry) ||
-      typeof entry.index !== "number" ||
-      typeof entry.length !== "number"
+      !isNonNegativeInteger(entry.index) ||
+      !isPositiveInteger(entry.length) ||
+      entry.index + entry.length > text.length
     ) {
       continue;
     }
@@ -59,16 +66,20 @@ const validateSegment = (
   segment: LineMentionSegment,
   textLength: number
 ): void => {
+  if (!isRecord(segment)) {
+    throw new ValidationError("line", "Each mention must be an object");
+  }
+
   if (!Number.isInteger(segment.index) || segment.index < 0) {
     throw new ValidationError(
       "line",
-      `Mention index must be a non-negative integer, got ${String(segment.index)}`
+      `Mention index must be a non-negative integer, got ${describeValue(segment.index)}`
     );
   }
   if (!Number.isInteger(segment.length) || segment.length <= 0) {
     throw new ValidationError(
       "line",
-      `Mention length must be a positive integer, got ${String(segment.length)}`
+      `Mention length must be a positive integer, got ${describeValue(segment.length)}`
     );
   }
   if (segment.index + segment.length > textLength) {

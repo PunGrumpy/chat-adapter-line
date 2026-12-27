@@ -1,8 +1,11 @@
 import { segmentGraphemes } from "./graphemes.js";
 
-const SEPARATORS = ["\n\n", "\n", " "] as const;
+const LINE_SEPARATORS = ["\n\n", "\n"] as const;
+const SPACE = " ";
 
 const MAX_SINGLE_UNIT_CODE_POINT = 65_535;
+
+const WORD_BREAK_LOOKAHEAD = 64;
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -11,25 +14,15 @@ interface Break {
   nextStart: number;
 }
 
-interface SegmentCache {
-  getGraphemes: () => Intl.Segments;
-  getWords: () => Intl.Segments;
-}
-
 const startsSurrogatePair = (text: string, index: number): boolean =>
   (text.codePointAt(index) ?? 0) > MAX_SINGLE_UNIT_CODE_POINT;
 
-const findBreak = (
-  text: string,
-  offset: number,
-  limit: number,
-  segments: SegmentCache
-): Break => {
+const findBreak = (text: string, offset: number, limit: number): Break => {
   const windowEnd = offset + limit;
   const minEnd = offset + limit / 2;
   const minIndex = Math.ceil(minEnd);
 
-  for (const separator of SEPARATORS) {
+  for (const separator of LINE_SEPARATORS) {
     const localIndex = text
       .slice(minIndex, windowEnd + separator.length)
       .lastIndexOf(separator);
@@ -39,13 +32,26 @@ const findBreak = (
     }
   }
 
-  const wordEnd = segments.getWords().containing(windowEnd)?.index ?? offset;
+  const segmentedWindow = text.slice(offset, windowEnd + WORD_BREAK_LOOKAHEAD);
+  const graphemes = segmentGraphemes(segmentedWindow);
+
+  let space = segmentedWindow.lastIndexOf(SPACE, limit);
+  while (offset + space >= minEnd) {
+    if (graphemes.containing(space)?.segment === SPACE) {
+      const index = offset + space;
+      return { end: index, nextStart: index + SPACE.length };
+    }
+    space = segmentedWindow.lastIndexOf(SPACE, space - 1);
+  }
+
+  const wordStart =
+    wordSegmenter.segment(segmentedWindow).containing(limit)?.index ?? 0;
+  const wordEnd = offset + (graphemes.containing(wordStart)?.index ?? 0);
   if (wordEnd >= minEnd) {
     return { end: wordEnd, nextStart: wordEnd };
   }
 
-  const graphemeEnd =
-    segments.getGraphemes().containing(windowEnd)?.index ?? offset;
+  const graphemeEnd = offset + (graphemes.containing(limit)?.index ?? 0);
   if (graphemeEnd > offset) {
     return { end: graphemeEnd, nextStart: graphemeEnd };
   }
@@ -64,22 +70,9 @@ export const splitText = (text: string, limit: number): string[] => {
 
   const parts: string[] = [];
   let offset = 0;
-  let wordSegments: Intl.Segments | undefined;
-  let graphemeSegments: Intl.Segments | undefined;
-
-  const segments: SegmentCache = {
-    getGraphemes: () => {
-      graphemeSegments ??= segmentGraphemes(text);
-      return graphemeSegments;
-    },
-    getWords: () => {
-      wordSegments ??= wordSegmenter.segment(text);
-      return wordSegments;
-    },
-  };
 
   while (text.length - offset > limit) {
-    const { end, nextStart } = findBreak(text, offset, limit, segments);
+    const { end, nextStart } = findBreak(text, offset, limit);
     parts.push(text.slice(offset, end));
     offset = nextStart;
   }

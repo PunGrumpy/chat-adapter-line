@@ -36,7 +36,12 @@ import { parseInboundEmojis } from "./lib/emojis.js";
 import { ExpiringMap } from "./lib/expiring-map.js";
 import { deserializePostbackData } from "./lib/flex-messages.js";
 import { LineFormatConverter } from "./lib/format-converter.js";
-import { isNonEmptyString, isPositiveInteger, isRecord } from "./lib/guards.js";
+import {
+  isNonEmptyString,
+  isPositiveInteger,
+  isRecord,
+  isDateTimestamp,
+} from "./lib/guards.js";
 import {
   isLifecycleEvent,
   isSource,
@@ -153,7 +158,7 @@ const countUploads = (
 type SendResult = Partial<LineRawMessage>;
 
 const verifySignature = (
-  body: string,
+  body: Uint8Array,
   signature: string | null,
   channelSecret: string
 ): boolean => {
@@ -274,7 +279,12 @@ const parseWebhookPayload = (
 
 const hasValidEventPayload = (event: Record<string, unknown>): boolean => {
   if (event.type === "message") {
-    return isRecord(event.message) && typeof event.message.type === "string";
+    return (
+      isRecord(event.message) &&
+      typeof event.message.type === "string" &&
+      (event.message.text === undefined ||
+        typeof event.message.text === "string")
+    );
   }
   if (event.type === "postback") {
     return isRecord(event.postback) && typeof event.postback.data === "string";
@@ -286,7 +296,7 @@ const isLineEvent = (event: unknown): event is LineEvent =>
   isRecord(event) &&
   hasValidEventPayload(event) &&
   isSource(event.source) &&
-  Number.isFinite(event.timestamp) &&
+  isDateTimestamp(event.timestamp) &&
   isNonEmptyString(event.replyToken) &&
   typeof event.webhookEventId === "string";
 
@@ -383,18 +393,26 @@ const YEARS_PER_CENTURY = 100;
 const MAX_HOUR = 23;
 const MAX_MINUTE_OR_SECOND = 59;
 
-const resolveRfc850Year = (twoDigitYear: number, nowMs: number): number => {
-  const currentYear = new Date(nowMs).getUTCFullYear();
-  const century =
-    Math.floor(currentYear / YEARS_PER_CENTURY) * YEARS_PER_CENTURY;
-  const candidate = century + twoDigitYear;
-  if (candidate - currentYear > RFC850_WINDOW_YEARS) {
-    return candidate - YEARS_PER_CENTURY;
+// RFC 9110: a date more than 50 years ahead means the most recent past year
+// with the same two digits.
+const resolveRfc850Year = (
+  twoDigitYear: number,
+  nowMs: number,
+  dateIn: (year: number) => Date
+): number => {
+  const latest = new Date(nowMs);
+  const currentYear = latest.getUTCFullYear();
+  latest.setUTCFullYear(currentYear + RFC850_WINDOW_YEARS);
+
+  let year =
+    currentYear -
+    (currentYear % YEARS_PER_CENTURY) +
+    YEARS_PER_CENTURY +
+    twoDigitYear;
+  while (dateIn(year) > latest) {
+    year -= YEARS_PER_CENTURY;
   }
-  if (candidate - currentYear <= -RFC850_WINDOW_YEARS) {
-    return candidate + YEARS_PER_CENTURY;
-  }
-  return candidate;
+  return year;
 };
 
 const matchHttpDate = (
@@ -424,7 +442,6 @@ const parseHttpDate = (value: string, nowMs: number): number => {
   const month = HTTP_MONTHS[matched.groups.month];
   const day = Number(matched.groups.day.trim());
   const rawYear = Number(matched.groups.year);
-  const year = matched.isRfc850 ? resolveRfc850Year(rawYear, nowMs) : rawYear;
   const hour = Number(matched.groups.hour);
   const minute = Number(matched.groups.minute);
   const second = Number(matched.groups.second);
@@ -439,9 +456,16 @@ const parseHttpDate = (value: string, nowMs: number): number => {
     return Number.NaN;
   }
 
-  const date = new Date(0);
-  date.setUTCFullYear(year, month, day);
-  date.setUTCHours(hour, minute, second, 0);
+  const dateIn = (year: number): Date => {
+    const inYear = new Date(0);
+    inYear.setUTCFullYear(year, month, day);
+    inYear.setUTCHours(hour, minute, second, 0);
+    return inYear;
+  };
+  const year = matched.isRfc850
+    ? resolveRfc850Year(rawYear, nowMs, dateIn)
+    : rawYear;
+  const date = dateIn(year);
 
   if (
     date.getUTCFullYear() !== year ||
@@ -771,7 +795,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     LOADING_ANIMATION_COOLDOWN_MS,
     MAX_CACHED_THREADS
   );
-  private loadingAnimationsInFlight = new Map<string, Promise<void>>();
+  private loadingAnimationsInFlight = new Map<string, Promise<unknown>>();
   private replyTokens = new ReplyTokenStore();
   private lifecycleHandlers = new Set<LineLifecycleHandler>();
 
@@ -904,7 +928,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     options?: WebhookOptions
   ): Promise<Response> {
     const signature = request.headers.get("x-line-signature");
-    const body = await request.text();
+    const body = new Uint8Array(await request.arrayBuffer());
 
     if (!verifySignature(body, signature, this.channelSecret)) {
       this.logger.warn(
@@ -913,7 +937,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return new Response("Invalid signature", { status: 401 });
     }
 
-    const payload = parseWebhookPayload(body);
+    const payload = parseWebhookPayload(new TextDecoder().decode(body));
     if (payload === "invalid") {
       return new Response("Invalid JSON", { status: 400 });
     }
@@ -921,11 +945,14 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       return new Response("OK", { status: 200 });
     }
 
-    if (this.channelId === null && isNonEmptyString(payload.destination)) {
-      this.channelId = payload.destination;
-    }
-
     const channelId = this.channelId ?? payload.destination;
+    if (channelId === "") {
+      this.logger.warn(
+        "LINE webhook ignored: it names no destination and the bot's user ID is not known yet, so its events belong to no thread"
+      );
+      return new Response("OK", { status: 200 });
+    }
+    this.channelId = channelId;
 
     for (const event of payload.events) {
       if (isLifecycleEvent(event)) {
@@ -1042,8 +1069,10 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     for (const handler of this.lifecycleHandlers) {
-      const task = this.runLifecycleHandler(handler, lifecycle);
-      options?.waitUntil?.(task);
+      this.dispatchSafely(threadId, () => {
+        const task = this.runLifecycleHandler(handler, lifecycle);
+        options?.waitUntil?.(task);
+      });
     }
 
     this.routeMemberJoined(lifecycle, channelId, options);
@@ -1060,17 +1089,19 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     }
 
     const threadId = encodeThreadId(event.source.type, channelId, sourceId);
-    void this.chat.processMessageDeleted(
-      {
-        adapter: this,
-        channelId: threadId,
-        deletedAt: new Date(event.timestamp),
-        messageId: event.unsend.messageId,
-        raw: event,
-        threadId,
-      },
-      options
-    );
+    this.dispatchSafely(threadId, () => {
+      void this.chat?.processMessageDeleted?.(
+        {
+          adapter: this,
+          channelId: threadId,
+          deletedAt: new Date(event.timestamp),
+          messageId: event.unsend.messageId,
+          raw: event,
+          threadId,
+        },
+        options
+      );
+    });
   }
 
   /**
@@ -1102,10 +1133,20 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
     const channelId = lifecycle.threadId;
     for (const userId of userIds) {
-      this.chat.processMemberJoinedChannel(
-        { adapter: this, channelId, userId },
-        options
-      );
+      this.dispatchSafely(channelId, () => {
+        this.chat?.processMemberJoinedChannel(
+          { adapter: this, channelId, userId },
+          options
+        );
+      });
+    }
+  }
+
+  private dispatchSafely(threadId: string, dispatch: () => void): void {
+    try {
+      dispatch();
+    } catch (error) {
+      this.logger.error("Webhook dispatch failed", { error, threadId });
     }
   }
 
@@ -1131,6 +1172,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
   ): void {
     const { data, params } = event.postback;
     const encoded = deserializePostbackData(data);
+    const picked = [params?.datetime, params?.date, params?.time].find(
+      isNonEmptyString
+    );
     const userId = event.source.userId ?? "unknown";
 
     this.chat?.processAction(
@@ -1147,8 +1191,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
           userId,
           userName: userId,
         },
-        value:
-          params?.datetime ?? params?.date ?? params?.time ?? encoded?.value,
+        value: picked ?? encoded?.value,
       },
       options
     );
@@ -1237,10 +1280,9 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
     const mentions = isText ? parseInboundMentions(raw.message) : [];
     const emojis = isText ? parseInboundEmojis(raw.message) : [];
     const mentionsBot = mentions.some((mention) => mention.isSelf === true);
-    const quoteToken =
-      typeof raw.message.quoteToken === "string"
-        ? raw.message.quoteToken
-        : undefined;
+    const quoteToken = isNonEmptyString(raw.message.quoteToken)
+      ? raw.message.quoteToken
+      : undefined;
     const markAsReadToken = readMarkAsReadToken(raw);
     const quotedMessageId = isNonEmptyString(raw.message.quotedMessageId)
       ? raw.message.quotedMessageId
@@ -2063,8 +2105,10 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
       sourceId,
       requestedAt
     );
-    this.loadingAnimationsInFlight.set(threadId, request);
-    void this.forgetLoadingAnimationWhenSettled(threadId, request);
+    const earlierRequests = this.loadingAnimationsInFlight.get(threadId);
+    const allRequests = Promise.all([earlierRequests, request]);
+    this.loadingAnimationsInFlight.set(threadId, allRequests);
+    void this.forgetLoadingAnimationWhenSettled(threadId, allRequests);
     return Promise.resolve();
   }
 
@@ -2091,7 +2135,7 @@ export class LineAdapter implements Adapter<LineThreadId, LineEvent> {
 
   private async forgetLoadingAnimationWhenSettled(
     threadId: string,
-    request: Promise<void>
+    request: Promise<unknown>
   ): Promise<void> {
     await request;
     if (this.loadingAnimationsInFlight.get(threadId) === request) {

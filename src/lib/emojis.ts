@@ -6,7 +6,12 @@ import type {
   LineEmojiSegment,
   LineMessageEvent,
 } from "../types.js";
-import { isNonEmptyString, isNonNegativeInteger, isRecord } from "./guards.js";
+import {
+  describeValue,
+  isNonEmptyString,
+  isNonNegativeInteger,
+  isRecord,
+} from "./guards.js";
 
 /** LINE stands one native emoji in for a single `$` in the text it sends. */
 export const EMOJI_PLACEHOLDER = "$";
@@ -41,7 +46,7 @@ export const parseInboundEmojis = (
     return [];
   }
 
-  const text = message.text ?? "";
+  const text = typeof message.text === "string" ? message.text : "";
   const emojis: LineEmoji[] = [];
 
   for (const entry of entries) {
@@ -69,10 +74,14 @@ export const parseInboundEmojis = (
 };
 
 const validateSegment = (segment: LineEmojiSegment, text: string): void => {
+  if (!isRecord(segment)) {
+    throw new ValidationError("line", "Each emoji must be an object");
+  }
+
   if (!isNonNegativeInteger(segment.index)) {
     throw new ValidationError(
       "line",
-      `Emoji index must be a non-negative integer, got ${String(segment.index)}`
+      `Emoji index must be a non-negative integer, got ${describeValue(segment.index)}`
     );
   }
 
@@ -105,7 +114,7 @@ const validateSegment = (segment: LineEmojiSegment, text: string): void => {
   }
 };
 
-export const MAX_EMOJI_PER_MESSAGE = 20;
+const MAX_EMOJI_PER_MESSAGE = 20;
 
 export const normalizeEmojiSegments = (
   text: string,

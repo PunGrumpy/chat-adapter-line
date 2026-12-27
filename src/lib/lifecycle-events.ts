@@ -3,7 +3,7 @@ import type {
   LineLifecycleEvent,
   LineLifecycleRawEvent,
 } from "../types.js";
-import { isNonEmptyString, isRecord } from "./guards.js";
+import { isNonEmptyString, isRecord, isDateTimestamp } from "./guards.js";
 
 const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "follow",
@@ -14,9 +14,15 @@ const LIFECYCLE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "memberLeft",
 ]);
 
+const isSourceId = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === "string";
+
 export const isSource = (value: unknown): value is LineEventSource =>
   isRecord(value) &&
-  (value.type === "user" || value.type === "group" || value.type === "room");
+  (value.type === "user" || value.type === "group" || value.type === "room") &&
+  isSourceId(value.userId) &&
+  isSourceId(value.groupId) &&
+  isSourceId(value.roomId);
 
 /**
  * Recognizes a lifecycle event in a raw webhook payload.
@@ -31,7 +37,7 @@ export const isLifecycleEvent = (
   typeof event.type === "string" &&
   LIFECYCLE_EVENT_TYPES.has(event.type) &&
   isSource(event.source) &&
-  Number.isFinite(event.timestamp) &&
+  isDateTimestamp(event.timestamp) &&
   typeof event.webhookEventId === "string";
 
 const readMembers = (members: unknown): string[] | undefined => {

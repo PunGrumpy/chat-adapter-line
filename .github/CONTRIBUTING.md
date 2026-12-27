@@ -68,6 +68,7 @@ From the root directory, you can run:
 - `bun run dev` - Build package in watch mode
 - `bun run build` - Build package for production
 - `bun run test` - Run tests using Vite Plus Test
+- `bun run test:fuzz` - Run every property test in `__tests__/properties` 10,000 times from a random seed
 - `bun run lint` - Run Ultracite linter (`bun x ultracite check`)
 - `bun run format` - Auto-fix linting/formatting issues (`bun x ultracite fix`)
 - `bun run typecheck` - Run TypeScript type checking (`tsc --noEmit`)

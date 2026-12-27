@@ -92,23 +92,25 @@ export const serializePostbackData = (id: string, value?: string): string => {
   return serialized;
 };
 
+const SERIALIZED_POSTBACK_PATTERN = /^id=[^&]+(?:&v=[^&]*)?$/u;
+
 /**
  * Deserializes a URL-encoded string back into an ID and value.
- * Returns null when the data has no parseable `id` parameter.
+ * Returns null for data that `serializePostbackData` did not write.
  */
 export const deserializePostbackData = (
   data: string
 ): { id: string; value?: string } | null => {
-  try {
-    const params = new URLSearchParams(data);
-    const id = params.get("id");
-    if (!id) {
-      return null;
-    }
-    return { id, value: params.get("v") || undefined };
-  } catch {
+  if (!SERIALIZED_POSTBACK_PATTERN.test(data)) {
     return null;
   }
+
+  const params = new URLSearchParams(data);
+  const id = params.get("id");
+  if (!id) {
+    return null;
+  }
+  return { id, value: params.get("v") || undefined };
 };
 
 type FlexTextOptions = Partial<Omit<messagingApi.FlexText, "text" | "type">>;
@@ -180,11 +182,10 @@ interface Grid {
  * with fillers so its cells stay under their headers.
  */
 const toGridComponents = (grid: Grid): messagingApi.FlexComponent[] => {
-  const columnCount = Math.max(
-    0,
-    grid.headers?.length ?? 0,
-    ...grid.rows.map((row) => row.length)
-  );
+  let columnCount = grid.headers?.length ?? 0;
+  for (const row of grid.rows) {
+    columnCount = Math.max(columnCount, row.length);
+  }
   const components: messagingApi.FlexComponent[] = [];
 
   if (columnCount > 0) {
@@ -231,18 +232,25 @@ const toChartGrid = (chart: ChartNode["chart"]): Grid => {
     };
   }
 
+  const seriesPoints = chart.series.map(({ data }) => ({
+    data,
+    firstByLabel: new Map(
+      data.toReversed().map((point) => [point.label, point])
+    ),
+  }));
+
   return {
     align: ["left", ...chart.series.map((): ColumnAlignment => "right")],
     headers: [chart.xLabel ?? "", ...chart.series.map(({ name }) => name)],
     note: chart.yLabel,
     rows: chart.categories.map((category, index) => [
       category,
-      ...chart.series.map(({ data }) => {
+      ...seriesPoints.map(({ data, firstByLabel }) => {
         // Categories may repeat, so a point is matched by position first.
         const point =
           data[index]?.label === category
             ? data[index]
-            : data.find(({ label }) => label === category);
+            : firstByLabel.get(category);
         return point === undefined ? "" : String(point.value);
       }),
     ]),
@@ -268,14 +276,17 @@ const readLinkUrl = (url: string): string => {
     );
   }
 
-  if (parsed.href.length > MAX_URI_LENGTH) {
+  // `href` leaves spaces alone in a `tel:` or `line:` URL without a host.
+  const href = parsed.href.replaceAll(" ", "%20");
+
+  if (href.length > MAX_URI_LENGTH) {
     throw new ValidationError(
       "line",
       `Link button URL must be at most ${MAX_URI_LENGTH} characters once percent-encoded`
     );
   }
 
-  return parsed.href;
+  return href;
 };
 
 const toButtonStyle = (
@@ -446,7 +457,9 @@ const renderNode = (node: CardNode, blocks: BubbleBlocks): void => {
     }
     case "actions": {
       for (const action of node.children) {
-        blocks.footer.push(...toFooterComponents(action));
+        for (const component of toFooterComponents(action)) {
+          blocks.footer.push(component);
+        }
       }
       return;
     }

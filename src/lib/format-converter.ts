@@ -42,7 +42,7 @@ export class LineFormatConverter extends BaseFormatConverter {
   }
 
   fromAst(ast: Root): string {
-    return renderSdkEmoji(this.renderBlocks(ast.children));
+    return this.renderBlocks(ast.children);
   }
 
   private renderBlocks(nodes: Content[]): string {
@@ -53,11 +53,19 @@ export class LineFormatConverter extends BaseFormatConverter {
   }
 
   private nodeToText(node: Content): string {
-    const convert = (child: Content): string => this.nodeToText(child);
-
-    if (isCodeNode(node) || isInlineCodeNode(node) || node.type === "html") {
+    if (isCodeNode(node) || isInlineCodeNode(node)) {
       return node.value;
     }
+
+    const rendered = this.renderNode(node);
+    return getNodeChildren(node).length > 0
+      ? rendered
+      : renderSdkEmoji(rendered);
+  }
+
+  private renderNode(node: Content): string {
+    const convert = (child: Content): string => this.nodeToText(child);
+
     if (node.type === "break") {
       return "\n";
     }
@@ -89,7 +97,8 @@ export class LineFormatConverter extends BaseFormatConverter {
       return `[${node.label ?? node.identifier}]`;
     }
     if (node.type === "footnoteDefinition") {
-      return `[${node.label ?? node.identifier}]: ${this.renderBlocks(getNodeChildren(node))}`;
+      const label = renderSdkEmoji(`[${node.label ?? node.identifier}]`);
+      return `${label}: ${this.renderBlocks(getNodeChildren(node))}`;
     }
     return this.defaultNodeToText(node, convert);
   }
@@ -99,10 +108,11 @@ export class LineFormatConverter extends BaseFormatConverter {
     convert: (child: Content) => string
   ): string {
     const label = getNodeChildren(node).map(convert).join("");
+    const url = renderSdkEmoji(node.url);
     if (label === "") {
-      return node.url;
+      return url;
     }
-    return isBareUrl(label, node.url) ? label : `${label} (${node.url})`;
+    return isBareUrl(label, url) ? label : `${label} (${url})`;
   }
 
   private renderTable(
@@ -130,12 +140,20 @@ export class LineFormatConverter extends BaseFormatConverter {
     const children = item.children.map((child) =>
       child.type === "list" ? this.withTaskMarkers(child) : child
     );
-    const [first, ...rest] = children;
-    if (typeof item.checked !== "boolean" || first?.type !== "paragraph") {
+    if (typeof item.checked !== "boolean") {
       return { ...item, children };
     }
 
-    const marker = text(item.checked ? "[x] " : "[ ] ");
+    const checkbox = item.checked ? "[x]" : "[ ]";
+    const [first, ...rest] = children;
+    if (first?.type !== "paragraph") {
+      return {
+        ...item,
+        children: [paragraph([text(checkbox)]), ...children],
+      };
+    }
+
+    const marker = text(`${checkbox} `);
     return {
       ...item,
       children: [{ ...first, children: [marker, ...first.children] }, ...rest],

@@ -1,5 +1,13 @@
 # chat-adapter-line
 
+## 0.1.13
+
+### Patch Changes
+
+- 601018c: Fix outbound bugs that property tests found. `splitText()` no longer cuts inside a grapheme when a space or a word break falls in the middle of one, and it now splits long text without spaces in linear time. Markdown and AST postables keep `{{emoji:name}}` inside code as written, so a placeholder that markup splits, such as `{{emoji:**fire**}}`, is no longer converted, and a task item that does not start with a paragraph keeps its checkbox. The builders throw a `ValidationError`, not a `TypeError` or `RangeError`, for an object where a sticker ID, coordinate, mention, emoji, retry key, aggregation unit, or user ID belongs, and for a card with more than about 123,000 rows or options. A link button percent-encodes the spaces of a `tel:` or `line:` URL. A send now waits for every loading animation request made before it, where a request that outlasted the cooldown could let the animation land after the reply. A `Retry-After` date in RFC 850 form is resolved by its full date instead of its year alone.
+- 601018c: Read postback data as a card button only when it is in the exact form `serializePostbackData()` writes. Data such as `action=buy&id=5` reached `bot.onAction()` as the action ID `5`. It now arrives unchanged as `event.actionId`, as the README describes, and `deserializePostbackData()` returns `null` for it. Datetime picker params that are not strings are ignored.
+- 601018c: Harden the webhook against payloads that property tests broke it with. The adapter now verifies the signature over the raw body bytes, so a body with a byte-order mark or invalid UTF-8 is checked as LINE sent it. It skips an event whose source IDs or `text` are not strings or whose `timestamp` no `Date` can hold, where one such event used to fail the webhook or reach handlers with wrong types. A `waitUntil` that throws while a lifecycle, unsend, or member-joined event is handed over no longer fails the webhook and drops the events after it. A webhook with no `destination` that arrives before the bot's user ID is known is ignored with a warning, where its events used to get a thread ID that could not be decoded. Inbound mentions whose span lies outside the text are dropped, and an empty `quoteToken` is left unset.
+
 ## 0.1.12
 
 ### Patch Changes
